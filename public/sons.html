@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<!-- «Diz lá a verdade!» — página de teste dos sons · jogo criado por Sandra Domingues -->
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="author" content="Sandra Domingues">
+  <title>Sons do jogo — Diz lá a verdade!</title>
+  <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .snd { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px dashed #e3d2b3; }
+    .snd:last-child { border: 0; }
+    .snd .play { flex: none; width: 54px; height: 54px; border-radius: 50%; font-size: 22px; background: var(--gold); box-shadow: 0 4px 0 var(--gold-2); }
+    .snd .play:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--gold-2); }
+    .snd b { display: block; color: var(--red); font-size: 16px; }
+    .snd small { color: var(--muted); font-size: 14px; line-height: 1.35; display: block; }
+    .card h3 { margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <div class="snow" aria-hidden="true"></div>
+  <main id="sons" style="position:relative;z-index:1;max-width:560px;margin:0 auto;padding:18px 16px 40px" class="stack">
+    <div class="logo" style="font-size:44px">🔊 Os sons do jogo<small>Diz lá a verdade!</small></div>
+    <div class="card glass center" style="border-color:var(--gold)"><b>🔊 Liga o som e desliga o modo silencioso</b> (no iPhone, o botão de lado).</div>
+    <p class="center muted small">Toca em ▶️ para ouvir. 🎙️ = gravação escolhida por ti; os restantes são criados pelo próprio telemóvel. As vozes usam a voz em português do teu telemóvel ou computador, por isso podem soar um pouco diferentes de aparelho para aparelho.</p>
+    <div id="lista" class="stack"></div>
+    <p class="credit">«Diz lá a verdade!» · jogo criado por Sandra Domingues</p>
+  </main>
+  <script src="app.js"></script>
+  <script>
+    const GRUPOS = [
+      ['🎮 Durante o jogo', [
+        ['pop', 'Toque numa resposta', 'Quando escolhes uma resposta ou entra alguém novo na sala.'],
+        ['tick', 'Contagem dos nomes', 'Cada nome que aparece na contagem decrescente antes de começar.'],
+        ['tambor', '🎙️ Rufar de tambores', '«E o primeiro a enfrentar a verdade é…» — a batida final coincide com o nome do 1.º jogador.'],
+        ['suaVez', 'É a tua vez!', 'No telemóvel de quem tem a vez (que também vibra).'],
+        ['nova', 'Nova pergunta', 'No telemóvel de quem vai adivinhar.'],
+        ['certo', 'Acertaste!', 'Na revelação, para quem adivinhou.'],
+        ['ohhh', '🎙️ «Óóóhhh… tenta de novo!»', 'Para quem errou, quando ninguém acerta ou quando alguém passa a pergunta.'],
+        ['riso', '🎙️ Gargalhada', 'No ecrã inicial (ao tocar em «Começar» ou na casa) e quando toda a gente respondeu o mesmo.'],
+      ]],
+      ['🎄 Respostas com coisas de Natal', [
+        ['hohoho', '🎙️ «Ho! Ho! Ho!»', 'Resposta com «Pai Natal».'],
+        ['mham', '«Mham, mham… que delícia!»', 'Resposta com sobremesa, bolo, doces…'],
+        ['bacalhau', '«Teu bacalhau é mesmo uma beleza…»', 'Resposta com «bacalhau».'],
+        ['rabanadas', '«Queremos rabanadas quentinhas e douradas!»', 'Resposta com «rabanadas».'],
+        ['flash', '🎙️ Flash da máquina fotográfica', 'Resposta com fotografias.'],
+      ]],
+      ['🍽️ Pergunta 88 — nomes de restaurante (voz do Pai Natal)', [
+        ['@Já Ali', 'Já Ali', ''], ['@A Dieta Começa Segunda', 'A Dieta Começa Segunda', ''], ['@Só Mais Um Bocadinho', 'Só Mais Um Bocadinho', ''],
+        ['@Tudo ao Molho', 'Tudo ao Molho', ''], ['@Come e Cala', 'Come e Cala', ''], ['@Barriga Cheia, Coração Contente', 'Barriga Cheia, Coração Contente', ''],
+      ]],
+      ['👏 Desafios e representações', [
+        ['palmasCurta', 'Palmas', 'Sempre que alguém toca no 👏 — ouve-se em todos os telemóveis.'],
+        ['palmas', 'Aplauso final', 'No fim de cada desafio.'],
+        ['bravo', '«Bravo! Bravo!»', 'No telemóvel de quem deu mais palmas no desafio.'],
+      ]],
+      ['🏆 Fim do jogo', [
+        ['vencedor', '🎙️ Vencedor + «Temos um vencedor!»', 'No ecrã do vencedor (15 segundos). A voz entra no fim da gravação.'],
+        ['podio', '🎙️ Aplauso do pódio', 'Quando aparece o pódio, em todos os telemóveis.'],
+      ]],
+    ];
+    // carrega as gravações da pasta sons/
+    window.DLV_SONS.base = 'sons/';
+    window.DLV_SONS.loadFiles(['riso.mp3', 'hohoho.mp3', 'tambor.mp3', 'vencedor.mp3', 'podio.mp3', 'ohhh.mp3', 'flash.mp3']);
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    document.getElementById('lista').innerHTML = GRUPOS.map(([t, items]) => `<div class="card"><h3>${t}</h3>${items.map(([id, nome, quando]) =>
+      `<div class="snd"><button class="play" data-s="${esc(id)}" aria-label="Ouvir ${esc(nome)}">▶️</button><div><b>${esc(nome)}</b>${quando ? `<small>${esc(quando)}</small>` : ''}</div></div>`).join('')}</div>`).join('');
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-s]'); if (!b) return;
+      const S = window.DLV_SONS; S.unlock();
+      const id = b.dataset.s;
+      if (id[0] === '@') S.santa(id.slice(1)); else S.play(id);
+    });
+  </script>
+</body>
+</html>

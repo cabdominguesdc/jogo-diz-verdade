@@ -1,0 +1,11 @@
+{
+  "name": "diz-la-a-verdade",
+  "version": "1.0.0",
+  "description": "Diz lá a verdade! — jogo social multijogador para telemóvel",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "author": "Sandra Domingues",
+  "license": "UNLICENSED",
+  "private": true
+}

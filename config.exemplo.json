@@ -1,0 +1,10 @@
+{
+  "_instrucoes": "Copie este ficheiro para config.json e preencha com os dados do servidor de email (SMTP). Porta 465 = ligação segura direta; porta 587 = STARTTLS.",
+  "smtp": {
+    "servidor": "smtp.exemplo.pt",
+    "porta": 465,
+    "utilizador": "jogo@exemplo.pt",
+    "palavraPasse": "a-palavra-passe-do-email",
+    "remetente": "Diz lá a verdade! <jogo@exemplo.pt>"
+  }
+}
