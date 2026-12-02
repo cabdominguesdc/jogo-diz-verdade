@@ -57,11 +57,13 @@ Não precisa de base de dados nem de instalar bibliotecas: só **Node.js 18 ou m
    ```
    (Com Apache: `ProxyPass / http://127.0.0.1:3000/ flushpackets=on`.)
 
-> ⚠️ As salas ficam na memória do servidor. Se o servidor reiniciar a meio de um jogo, esse jogo perde-se (basta criar outro).
+> ⚠️ **O jogo tem de correr num único processo Node.js sempre ligado** (um servidor próprio, VPS, ou alojamento tipo Render/Railway com **1 instância** e sem «adormecer»). **Não funciona** em alojamentos «serverless» (Vercel, Netlify Functions, AWS Lambda…) nem com várias instâncias em paralelo: cada pedido pode cair numa cópia diferente do servidor, que não conhece a sala — e aparece «Sala não encontrada».
+>
+> As salas em curso são gravadas em `registos/salas-em-curso.json`. Se o servidor reiniciar a meio de um jogo (atualização, falha, computador a dormir), o jogo continua onde estava e os telemóveis voltam a ligar-se sozinhos.
 
 ## Temas
 
-Ao criar a sala escolhe-se o tema na lista «Tema das perguntas». São 21 temas e 500 perguntas:
+Ao criar a sala, quem cria **toca nos temas que quer — pode escolher vários ao mesmo tempo** (ficam com um ✓), ou carregar em «🎲 Todos». As perguntas saem misturadas de todos os temas escolhidos, sem repetir. Se o total for até 40 perguntas, a app sugere 60 pontos para vencer. São 21 temas e 500 perguntas:
 
 - **Temas principais:** 🎄 Natal (100 perguntas), 💼 Escritório e colegas, ⚽ Desporto, 🎨 Hobbies.
 - **Épocas do ano:** ☀️ Férias e verão, 🎉 Santos Populares, 🎭 Carnaval, 🥂 Ano Novo e resoluções, 🐣 Páscoa.
@@ -81,11 +83,12 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 
 1. **Ecrã inicial** → «Criar novo jogo» → escolher *Individual* ou *Equipas* e os pontos para vencer (60, 100 ou 150).
 2. Quem cria a sala escreve o nome e envia o link (botões **Copiar** / **Enviar**, que abre o WhatsApp ou a partilha do telemóvel). Também se pode entrar com o código de 5 letras.
-3. **Inscrições abertas durante 60 segundos.** A ordem de inscrição é a ordem de jogo. Quem criou a sala pode carregar em «Começar já!» ou «+30 s».
+3. **Inscrições sem limite de tempo.** A ordem de inscrição é a ordem de jogo. O jogo só começa quando quem criou a sala carregar em «Começar o jogo!» — assim ninguém fica de fora por escrever mais devagar. (Se quem criou a sala perder a ligação, qualquer jogador pode dar início.) Quem chegar depois de o jogo começar ainda pode entrar: fica no fim da fila.
 4. **Contagem decrescente**: os nomes aparecem do último ao primeiro inscrito, e o primeiro jogador é revelado com rufar de tambores.
 5. Em cada ronda sai uma pergunta aleatória (nunca se repete no mesmo jogo, e as categorias vão sendo alternadas):
    - **Quem tem a vez** (ecrã **verde**) responde com sinceridade.
-   - **Os outros** (ecrã **vermelho**, com o nome de quem tem a vez no canto superior direito) tentam adivinhar. As respostas não se podem alterar.
+   - **Os outros** (ecrã **vermelho**, com o nome de quem tem a vez no canto superior direito) tentam adivinhar — **podem responder logo, mesmo antes de quem tem a vez**. As respostas não se podem alterar.
+   - Há **1 minuto e meio** para responder. A pergunta fecha quando todos responderem ou quando o tempo acabar. Quem perder a ligação por instantes (ecrã bloqueado, foi ao WhatsApp) continua a contar durante 45 segundos.
    - Em «Quem é mais provável?» toda a gente vota num jogador.
    - Nos desafios, quem tem a vez representa e os outros dão palmas 👏.
    - Na pergunta 100, quem tem a vez inventa um prémio e todos votam em quem o merece.
@@ -113,7 +116,7 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 - **Todos os jogos ficam guardados** no servidor, na pasta `registos/`, mesmo sem email:
   - `registos/AAAA-MM-DD_HHMM_SALA.json`: o registo completo de cada jogo;
   - `registos/jogos.csv`: uma linha por jogador (data, sala, posição, nome, pontos, equipa). Abre diretamente no Excel e pode ser importado no NocoDB.
-- Os emails são guardados apenas na memória do servidor durante o jogo e **não** ficam nos registos.
+- O email de quem cria a sala só é guardado enquanto o jogo decorre (para poder ser enviado no fim, mesmo que o servidor reinicie) e **não** fica nos registos.
 
 **Para ativar o envio de email**, copie `config.exemplo.json` para `config.json` e preencha com os dados SMTP da conta de email que vai enviar (por exemplo, uma conta do Portugal dos Pequenitos ou do Microsoft 365):
 
@@ -184,4 +187,4 @@ Nas respostas, o texto antes de « — » aparece em destaque. Em cada jogada ap
 
 ## Ajustes rápidos (no início de `server.js`)
 
-`inscricoesSeg` (60), `tempo` de resposta por tipo de pergunta, `vencedorSeg` (15), `pontosPalma`, `bonusPremio`, `maxJogadores` (30).
+`tempo` de resposta por tipo de pergunta (90 s), `toleranciaSeg` (45), `vencedorSeg` (15), `pontosPalma`, `bonusPremio`, `maxJogadores` (30).

@@ -17,7 +17,7 @@
   const AUTORA = 'Sandra Domingues';
   const S = {
     step: 'splash', state: null, offset: 0, es: null, pid: null, hostKey: null,
-    setup: { mode: 'individual', nTeams: 2, target: 100, tema: 'natal', email: LS.get('dlv:email') || '' },
+    setup: { mode: 'individual', nTeams: 2, target: 100, temas: ['natal'], email: LS.get('dlv:email') || '' },
     share: null,
     lastHtml: '', roomError: '', joinCode: '',
   };
@@ -191,7 +191,7 @@
   async function api(path, body, method = 'POST') {
     const r = await fetch(`/api/${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'POST' ? JSON.stringify(body || {}) : undefined });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || 'Erro de ligação. Tenta outra vez.');
+    if (!r.ok) { const e = new Error(j.error || 'Erro de ligação. Tenta outra vez.'); e.status = r.status; throw e; }
     return j;
   }
   const act = (type, extra = {}) => api(`${code}/acao`, { pid: S.pid, type, ...extra }).catch((e) => toast(e.message));
@@ -208,7 +208,10 @@
     es.onerror = async () => {
       if (es.readyState !== 2) return;            // o navegador volta a tentar sozinho
       try { await api(`${code}/existe`, null, 'GET'); setTimeout(connect, 1500); }
-      catch (e) { S.roomError = e.message; render(true); }
+      catch (e) {
+        if (e.status === 404) { S.roomError = e.message; render(true); }
+        else setTimeout(connect, 2500);           // sem rede por momentos (túnel, Wi-Fi a mudar…): tenta outra vez
+      }
     };
   }
 
@@ -350,7 +353,7 @@
       </div>
       <div class="card stack">
         <h3>🎁 Perguntas em 5 categorias</h3>
-        <p style="margin:0">Quem cria a sala escolhe o tema: <b>🎄 Natal</b> (100 perguntas) ou um dos outros 20 temas, com 20 perguntas cada — do <b>💼 Escritório</b> aos <b>🎉 Santos Populares</b>, das <b>🎬 Séries</b> à <b>👨‍👩‍👧 Família</b>. Ou então <b>🎲 Mistura</b> de tudo!</p>
+        <p style="margin:0">Quem cria a sala escolhe o tema: <b>🎄 Natal</b> (100 perguntas) ou um dos outros 20 temas, com 20 perguntas cada — do <b>💼 Escritório</b> aos <b>🎉 Santos Populares</b>, das <b>🎬 Séries</b> à <b>👨‍👩‍👧 Família</b>. Pode escolher <b>vários temas ao mesmo tempo</b>, ou <b>🎲 Todos</b>!</p>
         <div class="cats"><span>🪞 A minha personalidade</span><span>☕ Situações do quotidiano</span><span>🤫 Confessa lá!</span><span>👉 Quem é mais provável?</span><span>🎁 Surpresa e desafios</span></div>
         <p style="margin:0;color:var(--muted)">Nada de cultura geral nem perguntas constrangedoras: só humor, para todas as idades adultas. Os pontos ficam secretos até ao fim! 🤫</p>
       </div>
@@ -369,7 +372,7 @@
       <div class="card stack">
         <h3>📱 Entrar num jogo</h3>
         <label class="lbl" for="joincode">Código da sala</label>
-        <input id="joincode" type="text" maxlength="5" autocomplete="off" autocapitalize="characters" placeholder="Ex.: K7RQ2" style="text-transform:uppercase;letter-spacing:4px">
+        <input id="joincode" type="text" maxlength="200" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="characters" placeholder="Ex.: K7RQ2" style="text-transform:uppercase;letter-spacing:4px">
         <button class="btn" data-act="join-code">Entrar</button>
       </div>
     </div>`;
@@ -379,14 +382,26 @@
   const TEMAS_BASE = [{ id: 'natal', nome: 'Natal', emoji: '🎄', grupo: 'Temas principais', descricao: 'as perguntas originais para a mesa de Natal', total: 100 }];
   S.temas = TEMAS_BASE;
   fetch('/api/temas').then((r) => r.json()).then((t) => { if (Array.isArray(t) && t.length) { S.temas = t; if (S.step === 'setup') render(true); } }).catch(() => {});
-  function temaOptions(sel) {
-    const grupos = [];
-    for (const t of S.temas) { let g = grupos.find((x) => x.nome === t.grupo); if (!g) grupos.push(g = { nome: t.grupo, temas: [] }); g.temas.push(t); }
-    return grupos.map((g) => `<optgroup label="${esc(g.nome)}">${g.temas.map((t) => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${t.emoji} ${esc(t.nome)} (${t.total})</option>`).join('')}</optgroup>`).join('');
+  // ---------- escolha de vários temas
+  const temasReais = () => S.temas.filter((t) => t.id !== 'mistura');
+  const totalEscolhido = () => temasReais().filter((t) => S.setup.temas.includes(t.id)).reduce((n, t) => n + t.total, 0);
+  function temaChips() {
+    const sel = S.setup.temas, grupos = [];
+    for (const t of temasReais()) { let g = grupos.find((x) => x.nome === t.grupo); if (!g) grupos.push(g = { nome: t.grupo, temas: [] }); g.temas.push(t); }
+    return grupos.map((g) => `<div class="tgrupo">${esc(g.nome)}</div><div class="tchips">${g.temas.map((t) =>
+      `<button class="tchip ${sel.includes(t.id) ? 'on' : ''}" data-act="toggle-tema" data-v="${esc(t.id)}" aria-pressed="${sel.includes(t.id)}">${t.emoji} ${esc(t.nome)}</button>`).join('')}</div>`).join('');
   }
-  function temaInfo(id) {
-    const t = S.temas.find((x) => x.id === id); if (!t) return '';
-    return `${t.emoji} ${t.total} perguntas: ${esc(t.descricao || '')}.${t.total <= 20 ? ' Com 20 perguntas, sugerimos 60 pontos para vencer.' : ''}`;
+  function temaResumo() {
+    const sel = S.setup.temas, todos = temasReais().length;
+    if (!sel.length) return '⚠️ Escolhe pelo menos um tema.';
+    const n = totalEscolhido();
+    const quais = sel.length === todos ? 'todos os temas' : sel.length === 1 ? '1 tema' : `${sel.length} temas`;
+    return `✅ ${quais} · <b>${n} perguntas</b>${n <= 40 ? ' · com poucas perguntas, sugerimos 60 pontos para vencer.' : ''}`;
+  }
+  function ajustarPontos() {
+    const n = totalEscolhido();
+    if (n <= 40 && S.setup.target === 100) S.setup.target = 60;
+    if (n > 40 && S.setup.target === 60) S.setup.target = 100;
   }
 
   function screenSetup() {
@@ -394,9 +409,10 @@
     return `<div class="stack fade-in">
       <div class="h2 center">Novo jogo 🎄</div>
       <div class="card stack">
-        <div><label class="lbl" for="tema">Tema das perguntas</label>
-          <select id="tema" data-change="set-tema">${temaOptions(s.tema)}</select>
-          <p class="small" style="color:var(--muted);margin:8px 0 0">${temaInfo(s.tema)}</p></div>
+        <div><label class="lbl">Temas das perguntas <span style="font-weight:600;color:var(--muted)">(podes escolher vários)</span></label>
+          <div class="row" style="margin:2px 0 4px"><button class="tsel" data-act="temas-todos">🎲 Todos</button><button class="tsel" data-act="temas-limpar">✖ Limpar</button></div>
+          ${temaChips()}
+          <p class="small" style="color:var(--muted);margin:10px 0 0">${temaResumo()}</p></div>
         <div><label class="lbl">Modo de jogo</label>
           <div class="seg"><button data-act="set-mode" data-v="individual" class="${s.mode === 'individual' ? 'on' : ''}">🙋 Individual</button><button data-act="set-mode" data-v="equipas" class="${s.mode === 'equipas' ? 'on' : ''}">👥 Equipas</button></div>
         </div>
@@ -440,7 +456,8 @@
       <ul>
         <li>🔊 <b>Joga com o som ligado</b> e o modo silencioso desligado — há sons em quase todas as jogadas!</li>
         <li>Na tua vez, aparece uma pergunta só para ti: <b>responde com sinceridade</b> (o teu ecrã fica <b style="color:var(--ok)">verde</b>).</li>
-        <li>Os outros (ecrã <b style="color:var(--red)">vermelho</b>) tentam <b>adivinhar o que respondeste</b>. Não há volta atrás: a resposta escolhida fica bloqueada.</li>
+        <li>Os outros (ecrã <b style="color:var(--red)">vermelho</b>) tentam <b>adivinhar o que respondeste</b> — e podem responder logo, <b>mesmo antes de ti</b>. Não há volta atrás: a resposta escolhida fica bloqueada.</li>
+        <li>⏱️ Há <b>1 minuto e meio</b> para responder a cada pergunta. A pergunta só fecha quando todos responderem ou o tempo acabar.</li>
         <li>🤫 <b>As tentativas são anónimas:</b> só se revela a resposta de quem tem a vez; cada um vê apenas se acertou. Nas votações, ninguém sabe quem votou em quem.</li>
         <li>Em <b>«Quem é mais provável?»</b> toda a gente vota num jogador.</li>
         <li>🙈 <b>Podes passar a pergunta</b> na tua vez, mas <b>na ronda seguinte não ganhas pontos</b> (nem votos, nem palmas). As votações não se podem passar.</li>
@@ -469,7 +486,7 @@
     return `<div class="stack fade-in">
       <div class="h2 center">🎄 Quem entra primeiro, joga primeiro! 🎮</div>
       ${late ? '<div class="card glass center"><b>O jogo já começou!</b><br>Escreve o teu nome e entras no fim da fila. 🏃</div>'
-        : `<div class="countdown" data-lobby="${st.lobbyDeadline}">${fmt(st.lobbyDeadline - srvNow())}</div>`}
+        : '<div class="card glass center">⏳ Sem pressa! As inscrições ficam abertas até toda a gente entrar.</div>'}
       <div class="card stack">
         <p style="margin:0">😏 Chegou a hora de dar a cara… ou pelo menos o nome! Aqui não há cunhas nem lugares reservados: <b>a ordem de inscrição é a ordem de jogo!</b> 🏁</p>
         <label class="lbl" for="pname">✍️ O teu nome</label>
@@ -495,19 +512,18 @@
   }
 
   function screenLobby(st) {
-    const me = st.me, left = st.lobbyDeadline - srvNow();
+    const me = st.me;
     prepareInvite();
     return `<div class="stack fade-in">
       <div class="h2 center">Inscrições abertas! ✍️</div>
-      ${st.tema ? `<p class="center" style="margin:-4px 0 0"><span class="catchip">${st.tema.emoji} Tema: ${esc(st.tema.nome)}</span></p>` : ''}
-      <div class="countdown" data-lobby="${st.lobbyDeadline}">${fmt(left)}</div>
-      <p class="center muted small" style="margin-top:-6px">Quando o tempo acabar, o jogo começa sozinho.</p>
+      ${st.tema ? `<p class="center" style="margin:-4px 0 0"><span class="catchip">${st.tema.emoji} ${st.tema.lista && st.tema.lista.length > 1 ? 'Temas' : 'Tema'}: ${esc(st.tema.lista && st.tema.lista.length > 4 && st.tema.id !== 'mistura' ? `${st.tema.lista.length} temas escolhidos` : st.tema.nome)}</span></p>` : ''}
+      ${me.host ? '<p class="center muted small" style="margin-top:2px">⏳ Sem limite de tempo: tu dás início ao jogo quando toda a gente estiver cá.</p>' : ''}
       <div class="card">
         <span class="ribbon">${st.players.length} ${st.players.length === 1 ? 'jogador' : 'jogadores'}</span>
         <ul class="plist" style="margin-top:8px">${st.players.map((p, i) => `<li class="${p.on ? '' : 'off'}"><span class="num">${i + 1}</span><span class="${p.id === me.id ? 'me' : ''}">${esc(p.name)}</span>${p.id === me.id ? '<span class="tag">tu</span>' : ''}</li>`).join('')}</ul>
       </div>
       ${st.mode === 'equipas' ? '<p class="center small muted">👥 Modo equipas: a app sorteia as equipas quando o jogo começar.</p>' : ''}
-      ${me.host ? `<div class="row"><button class="btn red" data-act="start" ${st.players.length < 2 ? 'disabled' : ''}>Começar já! 🚀</button><button class="btn ghost" style="width:auto;padding:17px" data-act="extend">+30 s</button></div>` : '<p class="center muted">⏳ À espera dos outros jogadores…</p>'}
+      ${me.host ? `<button class="btn red" data-act="start" ${st.players.length < 2 ? 'disabled' : ''}>Começar o jogo! 🚀</button>${st.players.length < 2 ? '<p class="center small muted" style="margin:6px 0 0">São precisos pelo menos 2 jogadores.</p>' : '<p class="center small muted" style="margin:6px 0 0">Carrega só quando toda a gente estiver na lista 👆</p>'}` : `<p class="center muted">⏳ À espera que ${esc(st.hostName || 'quem criou a sala')} comece o jogo…</p>`}
       ${shareBlock()}
       ${rulesCard(st)}
     </div>`;
@@ -544,12 +560,12 @@
 
   function screenQuestion(st) {
     const r = st.round, q = r.q, me = st.me, fn = esc(r.focus ? r.focus.name : '');
-    const total = { escolha: 45, simnao: 30, votacao: 40, premio: 60, desafio: 90 }[q.tipo] * 1000;
+    const total = ((st.cfg.tempo || {})[q.tipo] || 90) * 1000;
     let body = '', banner = '';
     if (q.tipo === 'escolha' || q.tipo === 'simnao') {
       const mine = r.myChoice;
       banner = r.isFocus ? '🟢 <b>É a tua vez!</b> Responde com sinceridade… os outros vão tentar adivinhar!'
-        : `🔴 <b>O que é que ${fn} respondeu?</b> Adivinha depressa — quanto mais rápido, mais pontos!`;
+        : `🔴 <b>O que é que ${fn} vai responder?</b> Podes responder já, não precisas de esperar — quanto mais rápido, mais pontos!`;
       const cls = (i) => (mine === null ? '' : mine === i ? 'sel' : 'dim');
       body = q.tipo === 'simnao'
         ? `<div class="yn opts ${mine !== null ? 'locked' : ''}">${r.options.map((o, i) => `<button class="opt ${cls(i)}" data-act="answer" data-i="${i}"><b>${i === 0 ? '👍 Sim' : '👎 Não'}</b></button>`).join('')}</div>`
@@ -948,7 +964,6 @@
       el.classList.toggle('hurry', left < 8000);
     });
     document.querySelectorAll('[data-deadline-secs]').forEach((el) => { el.textContent = `${Math.max(0, Math.ceil((+el.dataset.deadlineSecs - t) / 1000))} s`; });
-    document.querySelectorAll('[data-lobby]').forEach((el) => { el.textContent = fmt(+el.dataset.lobby - t); });
     document.querySelectorAll('[data-winner]').forEach((el) => { el.textContent = Math.max(0, Math.ceil((+el.dataset.winner - t) / 1000)); });
   }
   setInterval(() => { if (S.step === 'game' && S.state && (S.state.phase === 'intro' || S.state.phase === 'reveal')) render(); else tick(); }, 250);
@@ -994,9 +1009,16 @@
       case 'set-mode': S.setup.mode = b.dataset.v; return render();
       case 'set-teams': S.setup.nTeams = +b.dataset.v; return render();
       case 'set-target': S.setup.target = +b.dataset.v; return render();
-      case 'set-tema': return;
+      case 'toggle-tema': {
+        const v = b.dataset.v, l = S.setup.temas;
+        S.setup.temas = l.includes(v) ? l.filter((x) => x !== v) : [...l, v];
+        ajustarPontos(); return render(true);
+      }
+      case 'temas-todos': S.setup.temas = temasReais().map((t) => t.id); ajustarPontos(); return render(true);
+      case 'temas-limpar': S.setup.temas = []; return render(true);
       case 'create':
         try {
+          if (!S.setup.temas.length) return toast('Escolhe pelo menos um tema 🎯');
           S.setup.email = ($('#hemail').value || '').trim();
           if (S.setup.email) LS.set('dlv:email', S.setup.email);
           const j = await api('criar', S.setup);
@@ -1007,7 +1029,8 @@
         } catch (err) { toast(err.message); }
         return;
       case 'join-code': {
-        const v = ($('#joincode').value || '').trim().toUpperCase();
+        const bruto = ($('#joincode').value || '').trim();
+        const v = ((bruto.match(/sala=([A-Za-z0-9]+)/) || [])[1] || bruto).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
         if (v.length < 4) return toast('Escreve o código da sala');
         try { await api(`${v}/existe`, null, 'GET'); } catch (err) { return toast(err.message); }
         code = v; loadIds(); history.replaceState(null, '', `${RAIZ}?sala=${code}`);
@@ -1026,7 +1049,6 @@
         return;
       }
       case 'start': return act('start');
-      case 'extend': return act('extend');
       case 'answer': {
         const r = st.round, i = +b.dataset.i;
         if (r.myChoice !== null) return;
@@ -1068,14 +1090,6 @@
       default: return;
     }
   });
-  app.addEventListener('change', (e) => {
-    if (e.target.dataset.change !== 'set-tema') return;
-    const v = e.target.value; S.setup.tema = v;
-    const t = S.temas.find((x) => x.id === v);
-    if (t && t.total <= 20 && S.setup.target === 100) S.setup.target = 60;
-    if (t && t.total > 20 && S.setup.target === 60) S.setup.target = 100;
-    render(true);
-  });
   app.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     if (e.target.id === 'pname') doJoin();
@@ -1083,6 +1097,8 @@
     if (e.target.id === 'joincode') $('[data-act="join-code"]').click();
   });
   // ao voltar ao separador, garantir a ligação
+  // sinal de vida de 4 em 4 minutos: alguns alojamentos gratuitos (ex.: Render) adormecem ao fim de 15 min sem pedidos
+  setInterval(() => { if (code && S.step === 'game') fetch(`/api/${code}/existe`, { cache: 'no-store' }).catch(() => {}); }, 4 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.step === 'game' && S.es && S.es.readyState === 2) connect(); });
 
   // o elfo ri-se às gargalhadas (cabeça a abanar com força) enquanto toca o som

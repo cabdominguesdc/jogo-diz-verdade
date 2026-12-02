@@ -22,16 +22,16 @@ const FORCAR = String(process.env.DLV_PERGUNTAS || '').split(',').map(Number).fi
 const CFG = {
   maxJogadores: 30,
   minJogadores: 2,          // recomendado: 3 a 12
-  inscricoesSeg: 60,        // ecrã de inscrição aberto 60 s
-  prolongarSeg: 30,
+  // inscrições sem limite de tempo: o jogo começa quando quem criou a sala carregar em «Começar o jogo!»
   maxOpcoes: 6,             // respostas visíveis por pergunta
-  tempo: { escolha: 45, simnao: 30, votacao: 40, premio: 60, desafio: 90 },
+  tempo: { escolha: 90, simnao: 90, votacao: 90, premio: 90, desafio: 90 },   // 1 min e meio para responder
   vencedorSeg: 15,          // ecrã «Temos um vencedor!»
   pontosPalma: 2,           // cada 👏 num desafio
   pontosPalmaRep: 1,        // cada 👏 numa representação
   bonusPremio: 5,
   proximaLivreSeg: 25,      // após este tempo, qualquer jogador pode avançar
   salaExpiraHoras: 12,
+  toleranciaSeg: 45,        // quem perde a ligação (ecrã bloqueado, WhatsApp…) continua a contar durante 45 s
 };
 // frases para quem fica fora do pódio (para ninguém desistir!)
 const FORA_DO_PODIO = [
@@ -56,6 +56,42 @@ const NOMES_EQUIPAS = ['Equipa Rabanada 🍞', 'Equipa Bacalhau 🐟', 'Equipa B
 
 // ---------------------------------------------------------------- util
 const rooms = new Map();
+// ---------------------------------------------------------------- salas guardadas em disco
+// Se o servidor for reiniciado (atualização, falha, computador a dormir…), as salas continuam a existir.
+const FICH_SALAS = path.join(process.env.DLV_DADOS || path.join(__dirname, 'registos'), 'salas-em-curso.json');
+let salasAlteradas = false, ultimaGravacao = 0;
+function guardarSalas() {
+  salasAlteradas = false; ultimaGravacao = Date.now();
+  try {
+    const dados = JSON.stringify({ guardadoEm: Date.now(), salas: [...rooms.values()] }, function (k, v) {
+      // o email de quem criou a sala só fica guardado até o jogo terminar (já foi enviado)
+      if (k === 'clients' || (k === 'email' && this.phase === 'final')) return undefined;
+      return v instanceof Map ? { __map: [...v] } : v instanceof Set ? { __set: [...v] } : v;
+    });
+    fs.mkdirSync(path.dirname(FICH_SALAS), { recursive: true });
+    fs.writeFileSync(FICH_SALAS + '.tmp', dados); fs.renameSync(FICH_SALAS + '.tmp', FICH_SALAS);
+  } catch (e) { console.error('Não foi possível guardar as salas:', e.message); }
+}
+function carregarSalas() {
+  try {
+    const d = JSON.parse(fs.readFileSync(FICH_SALAS, 'utf8'), (k, v) =>
+      v && typeof v === 'object' && v.__map ? new Map(v.__map) : v && typeof v === 'object' && v.__set ? new Set(v.__set) : v);
+    const parado = Date.now() - d.guardadoEm;   // os relógios do jogo «congelam» enquanto o servidor esteve parado
+    for (const room of d.salas) {
+      for (const k of ['lobbyDeadline', 'introStart', 'introEnd', 'winnerUntil', 'lastActivity']) if (room[k]) room[k] += parado;
+      if (room.round) for (const k of ['deadline', 'startedAt', 'revealAt']) if (room.round[k]) room.round[k] += parado;
+      for (const p of room.players) p.lastSeen = Date.now();
+      room.clients = new Map();
+      if (!room.temas) room.temas = limparTemas(null, room.tema);   // salas de versões anteriores
+      rooms.set(room.code, room);
+    }
+    if (rooms.size) console.log(`↻ ${rooms.size} sala(s) recuperada(s).`);
+  } catch (e) { if (e.code !== 'ENOENT') console.error('Não foi possível recuperar as salas:', e.message); }
+}
+for (const sinal of ['SIGINT', 'SIGTERM']) process.on(sinal, () => { guardarSalas(); process.exit(0); });
+// um erro inesperado nunca deve deitar abaixo o jogo de toda a gente
+process.on('uncaughtException', (e) => console.error('Erro inesperado (o jogo continua):', e));
+process.on('unhandledRejection', (e) => console.error('Erro inesperado (o jogo continua):', e));
 const now = () => Date.now();
 const rnd = (n) => crypto.randomInt(n);
 const pick = (a) => a[rnd(a.length)];
@@ -67,18 +103,39 @@ function newCode() {
   return c;
 }
 const byId = (room, id) => room.players.find((p) => p.id === id);
-const isConnected = (room, p) => [...room.clients.values()].some((c) => c.pid === p.id);
+const ligadoAgora = (room, p) => [...room.clients.values()].some((c) => c.pid === p.id);
+// conta como presente quem está ligado ou perdeu a ligação há pouco (telemóvel bloqueado, foi ao WhatsApp…)
+const isConnected = (room, p) => ligadoAgora(room, p) || now() - (p.lastSeen || 0) < CFG.toleranciaSeg * 1000;
+const visto = (room, pid) => { const p = pid && byId(room, pid); if (p) p.lastSeen = now(); };
 const connectedPlayers = (room) => room.players.filter((p) => isConnected(room, p));
 
 function freshStats() { return { acertos: 0, votos: 0, palmas: 0, vezes: 0, adivinhado: 0 }; }
 
 // ---------------------------------------------------------------- salas
-function createRoom({ mode, nTeams, target, email, tema }) {
+// temas escolhidos para a sala (podem ser vários); «mistura» = todos
+const TODOS_TEMAS = () => Object.keys(TEMAS).filter((id) => id !== 'mistura');
+function limparTemas(temas, tema) {
+  let l = Array.isArray(temas) ? temas : [tema || 'natal'];
+  l = [...new Set(l.map(String))];
+  if (l.includes('mistura')) return TODOS_TEMAS();
+  l = l.filter((id) => TEMAS[id] && id !== 'mistura');
+  return l.length ? l : ['natal'];
+}
+const temNoTema = (room, q) => room.temas.includes(q.tema || 'natal');
+function resumoTemas(room) {
+  const l = room.temas, todos = l.length === TODOS_TEMAS().length;
+  const total = PERGUNTAS.filter((q) => temNoTema(room, q)).length;
+  if (todos) return { id: 'mistura', ...TEMAS.mistura, nome: 'Todos os temas', lista: l, total };
+  if (l.length === 1) return { id: l[0], ...TEMAS[l[0]], lista: l, total };
+  return { id: 'varios', nome: l.map((id) => TEMAS[id].nome).join(' + '), emoji: l.map((id) => TEMAS[id].emoji).join(''), lista: l, total };
+}
+
+function createRoom({ mode, nTeams, target, email, tema, temas }) {
   email = String(email || '').trim().slice(0, 120);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('O email não parece válido.');
   const room = {
     email, emailStatus: null, emailFor: 0,
-    tema: TEMAS[tema] ? tema : 'natal',
+    temas: limparTemas(temas, tema),
     code: newCode(),
     hostKey: newId(),
     hostId: null,
@@ -87,7 +144,6 @@ function createRoom({ mode, nTeams, target, email, tema }) {
     target: Math.min(500, Math.max(20, Number(target) || 100)),
     players: [],
     phase: 'lobby',
-    lobbyDeadline: now() + CFG.inscricoesSeg * 1000,
     introStart: 0, introEnd: 0,
     used: new Set(),
     turn: 0,
@@ -111,10 +167,11 @@ function joinRoom(room, name, hostKey) {
   if (room.phase === 'final' || room.phase === 'winner') throw new Error('Este jogo já terminou.');
   let base = name, n = 2;
   while (room.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) name = `${base} ${n++}`;
-  const p = { id: newId(), name, joinedAt: now(), score: 0, team: null, stats: freshStats() };
+  const p = { id: newId(), name, joinedAt: now(), lastSeen: now(), score: 0, team: null, stats: freshStats() };
   room.players.push(p);
-  if (hostKey && hostKey === room.hostKey && !room.hostId) room.hostId = p.id;
-  if (!room.hostId) room.hostId = p.id;
+  // quem criou a sala manda sempre nela, mesmo que outra pessoa tenha entrado primeiro
+  if (hostKey && hostKey === room.hostKey && !room.hostPorChave) { room.hostId = p.id; room.hostPorChave = true; }
+  if (!room.hostId) room.hostId = p.id;   // até lá, quem entrou primeiro pode começar
   if (room.mode === 'equipas' && room.phase !== 'lobby') assignLateTeam(room, p);
   return p;
 }
@@ -147,7 +204,7 @@ function addPoints(room, p, n) {
 
 // ---------------------------------------------------------------- rondas
 function nextQuestion(room) {
-  const doTema = (q) => room.tema === 'mistura' || (q.tema || 'natal') === room.tema;
+  const doTema = (q) => temNoTema(room, q);
   const remaining = PERGUNTAS.filter((q) => doTema(q) && !room.used.has(q.id));
   if (!remaining.length) return null;
   const forced = FORCAR.find((id) => !room.used.has(id));        // só para testes
@@ -335,7 +392,7 @@ function finishGame(room) {
   const rec = {
     jogo: 'Diz lá a verdade!', criadoPor: AUTORA,
     sala: room.code, terminado: new Date().toISOString(), motivo: f.reason,
-    jogadores: room.players.length, rondas: room.roundNo, modo: room.mode, tema: TEMAS[room.tema].nome,
+    jogadores: room.players.length, rondas: room.roundNo, modo: room.mode, tema: resumoTemas(room).nome,
     classificacao: f.ranking.map((x) => ({ posicao: x.pos, nome: x.name, pontos: x.score, equipa: teamName(x.team), mensagem: x.msg || null })),
     equipas: f.teams, titulos: f.titles,
   };
@@ -366,9 +423,6 @@ function act(room, pid, a) {
       if (room.phase !== 'lobby' || !canLead(room, pid)) return;
       if (room.players.length < CFG.minJogadores) throw new Error(`São precisos pelo menos ${CFG.minJogadores} jogadores.`);
       startGame(room); break;
-    case 'extend':
-      if (room.phase !== 'lobby' || !canLead(room, pid)) return;
-      room.lobbyDeadline = Math.max(room.lobbyDeadline, now()) + CFG.prolongarSeg * 1000; break;
     case 'answer': {
       if (room.phase !== 'question' || !r.options.length) return;
       const c = Number(a.choice);
@@ -428,16 +482,14 @@ setInterval(() => {
   const t = now();
   for (const room of rooms.values()) {
     let changed = false;
-    if (room.phase === 'lobby' && t >= room.lobbyDeadline) {
-      if (room.players.length >= CFG.minJogadores) startGame(room);
-      else room.lobbyDeadline = t + CFG.prolongarSeg * 1000;    // ainda não há jogadores suficientes
-      changed = true;
-    } else if (room.phase === 'intro' && t >= room.introEnd) { startRound(room); changed = true; }
+    if (room.phase === 'intro' && t >= room.introEnd) { startRound(room); changed = true; }
     else if (room.phase === 'question' && t >= room.round.deadline) { reveal(room); changed = true; }
+    else if (room.phase === 'question') { maybeReveal(room); if (room.phase !== 'question') changed = true; }
     else if (room.phase === 'winner' && t >= room.winnerUntil) { room.phase = 'final'; finishGame(room); changed = true; }
     if (changed) broadcast(room);
-    if (t - room.lastActivity > CFG.salaExpiraHoras * 3600e3 && room.clients.size === 0) rooms.delete(room.code);
+    if (t - room.lastActivity > CFG.salaExpiraHoras * 3600e3 && room.clients.size === 0) { rooms.delete(room.code); salasAlteradas = true; }
   }
+  if (salasAlteradas && t - ultimaGravacao > 2000) guardarSalas();
 }, 500);
 
 // ---------------------------------------------------------------- vistas
@@ -446,17 +498,17 @@ function view(room, pid) {
   const pub = (p) => p && ({ id: p.id, name: p.name, team: p.team, on: isConnected(room, p) });
   const v = {
     now: now(), code: room.code, phase: room.phase, mode: room.mode, target: room.target,
-    tema: { id: room.tema, ...TEMAS[room.tema], total: PERGUNTAS.filter((q) => room.tema === 'mistura' || (q.tema || 'natal') === room.tema).length },
+    tema: resumoTemas(room),
     teams: room.teams || null,
     me: me ? { id: me.id, name: me.name, team: me.team, host: me.id === room.hostId || canLead(room, me.id) } : null,
     players: room.players.map(pub),
-    lobbyDeadline: room.lobbyDeadline,
+    hostName: (byId(room, room.hostId) || {}).name || null,
     introStart: room.introStart, introEnd: room.introEnd,
     endVotes: room.endVotes.size, endNeeded: endNeeded(room), iVotedEnd: me ? room.endVotes.has(me.id) : false,
     winnerUntil: room.winnerUntil,
     email: me && me.id === room.hostId && room.email ? { status: room.emailStatus, para: room.email.replace(/^(.).*?(.?)@/, (m, a, b) => `${a}***${b}@`) } : null,
     autora: AUTORA,
-    cfg: { pontosPalma: CFG.pontosPalma, bonusPremio: CFG.bonusPremio, proximaLivreSeg: CFG.proximaLivreSeg },
+    cfg: { tempo: CFG.tempo, pontosPalma: CFG.pontosPalma, bonusPremio: CFG.bonusPremio, proximaLivreSeg: CFG.proximaLivreSeg },
   };
   const r = room.round;
   if (r && (room.phase === 'question' || room.phase === 'reveal')) {
@@ -501,7 +553,7 @@ function view(room, pid) {
 function send(res, room, pid) {
   try { res.write(`data: ${JSON.stringify(view(room, pid))}\n\n`); } catch (_) { /* ligação fechada */ }
 }
-function broadcast(room) { for (const [res, c] of room.clients) send(res, room, c.pid); }
+function broadcast(room) { salasAlteradas = true; for (const [res, c] of room.clients) send(res, room, c.pid); }
 
 // ---------------------------------------------------------------- HTTP
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
@@ -569,10 +621,11 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write('retry: 2000\n\n');
       room.clients.set(res, { pid: valid });
+      visto(room, valid);
       broadcast(room);
       const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch (_) {} }, 20000);
       req.on('close', () => {
-        clearInterval(ping); room.clients.delete(res);
+        clearInterval(ping); room.clients.delete(res); visto(room, valid);
         if (room.phase === 'question') maybeReveal(room);
         broadcast(room);
       });
@@ -588,6 +641,7 @@ const server = http.createServer(async (req, res) => {
     // POST /api/SALA/acao  {pid, type, ...}
     if (parts[2] === 'acao' && req.method === 'POST') {
       const b = await body(req);
+      visto(room, b.pid);
       act(room, b.pid, b);
       broadcast(room);
       return json(res, 200, { ok: true });
@@ -598,4 +652,5 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+carregarSalas();
 server.listen(PORT, () => console.log(`🎄 Diz lá a verdade! — a funcionar em http://localhost:${PORT}`));
