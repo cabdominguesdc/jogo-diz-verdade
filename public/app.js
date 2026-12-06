@@ -17,7 +17,7 @@
   const AUTORA = 'Sandra Domingues';
   const S = {
     step: 'splash', state: null, offset: 0, es: null, pid: null, hostKey: null,
-    setup: { mode: 'individual', nTeams: 2, target: 100, temas: ['natal'], email: LS.get('dlv:email') || '' },
+    setup: { mode: 'individual', nTeams: 2, duracao: 'medio', cores: 'natal', pessoais: true, distancia: false, temas: ['natal'], email: LS.get('dlv:email') || '' },
     share: null,
     lastHtml: '', roomError: '', joinCode: '',
   };
@@ -164,10 +164,6 @@
   function natalSound(txt) {
     const t = String(txt || '').toLowerCase();
     if (/pai natal|pais natais/.test(t)) return 'hohoho';
-    if (/bacalhau/.test(t)) return 'bacalhau';
-    if (/rabanad/.test(t)) return 'rabanadas';
-    if (/sobremesa|bolo|doces|pastel|bolacha|leite-creme|delícia|leitão/.test(t)) return 'mham';
-    if (/fotografia|fotos?\b|câmara|feed|redes sociais/.test(t)) return 'flash';
     return null;
   }
   const splitOpt = (o) => { const i = o.indexOf(' — '); return i < 0 ? [o, ''] : [o.slice(0, i), o.slice(i + 3)]; };
@@ -194,6 +190,8 @@
     if (!r.ok) { const e = new Error(j.error || 'Erro de ligação. Tenta outra vez.'); e.status = r.status; throw e; }
     return j;
   }
+  // estatísticas (Umami): só eventos e números — nunca nomes, respostas nem emails
+  const track = (nome, dados) => { try { if (window.umami && window.umami.track) window.umami.track(nome, dados); } catch (e) {} };
   const act = (type, extra = {}) => api(`${code}/acao`, { pid: S.pid, type, ...extra }).catch((e) => toast(e.message));
 
   function connect() {
@@ -217,17 +215,49 @@
 
   function onState(st) {
     const prev = S.state;
-    if (S.pid && !st.me) { S.pid = null; LS.set(`dlv:${code}:pid`, ''); }
+    if (S.pid && !st.me) { if (prev && prev.me) toast('Saíste do jogo (quem criou a sala retirou-te). Podes voltar a entrar.'); S.pid = null; LS.set(`dlv:${code}:pid`, ''); }
     S.state = st;
+    mostrarReacoes(st, !prev);
     if (S.step === 'game') triggerSounds(prev, st);
     render();
+  }
+
+  // ---------- reações com emojis (flutuam no ecrã de todos)
+  const REACOES = ['😂', '😮', '👏', '❤️'];
+  function mostrarReacoes(st, primeira) {
+    const l = st.reacoes || []; if (!l.length) return;
+    if (primeira || !S.reacaoVista) { S.reacaoVista = Math.max(...l.map((x) => x.id)); return; }   // não repetir as antigas
+    let camada = document.getElementById('reacoes');
+    if (!camada) { camada = document.createElement('div'); camada.id = 'reacoes'; camada.setAttribute('aria-hidden', 'true'); document.body.appendChild(camada); }
+    for (const x of l) {
+      if (x.id <= S.reacaoVista) continue;
+      S.reacaoVista = x.id;
+      const el = document.createElement('span'); el.className = 'reacao'; el.textContent = x.e;
+      el.style.left = `${8 + Math.random() * 84}%`; el.style.animationDuration = `${2.4 + Math.random() * 1.2}s`; el.style.fontSize = `${30 + Math.random() * 18}px`;
+      camada.appendChild(el); setTimeout(() => el.remove(), 3800);
+    }
+  }
+  const barraReacoes = () => `<div class="reacoesbar" role="group" aria-label="Reagir">${REACOES.map((e) => `<button data-act="reagir" data-e="${e}" aria-label="Reagir ${e}">${e}</button>`).join('')}</div>`;
+
+  // ---------- controlos de quem criou a sala (⚙️)
+  function painelHost(st) {
+    if (!S.painel || !st.me || !st.me.host) return '';
+    const r = st.round;
+    return `<div class="card stack painelhost">
+      <h3 style="margin:0">⚙️ Controlos de quem criou a sala</h3>
+      ${st.phase === 'question' ? '<button class="btn red small" data-act="saltar">⏭ Saltar esta pergunta</button><p class="small muted" style="margin:12px 0 0">Ninguém ganha pontos e passa-se à seguinte.</p>' : ''}
+      <div><b>Retirar um jogador</b> <span class="small muted">(ex.: saiu do jantar)</span>
+        <ul class="plist small" style="margin-top:6px">${st.players.filter((p) => p.id !== st.me.id).map((p) => `<li><span>${esc(p.name)}</span><button class="tsel" style="flex:none;width:auto;margin-left:auto" data-act="retirar" data-id="${p.id}" data-nome="${esc(p.name)}">✖ Retirar</button></li>`).join('')}</ul></div>
+      <button class="btn ghost small" data-act="painel">Fechar</button>
+    </div>`;
   }
 
   function triggerSounds(p, s) {
     if (!p || !s.me) return;
     const r = s.round, pr = p.round;
     if (s.phase === 'lobby' && p.players.length < s.players.length) Snd.play('pop');
-    if (s.phase === 'intro' && p.phase !== 'intro') introSounds(s);
+    if (s.phase === 'intro' && p.phase !== 'intro') { introSounds(s); if (s.me.host) track('jogo-comecou', { jogadores: s.players.length, modo: s.mode, distancia: !!s.distancia, meta: s.target }); }
+    if (s.phase === 'final' && p.phase !== 'final' && s.me.host) track('jogo-terminou', { jogadores: s.players.length, motivo: s.final && s.final.reason });
     if (s.phase === 'question' && (p.phase !== 'question' || !pr || pr.n !== r.n)) {
       Snd.play(r.isFocus ? 'suaVez' : 'nova');
       if (r.isFocus && navigator.vibrate) navigator.vibrate([90, 60, 90]);
@@ -252,7 +282,7 @@
       return Snd.play(g && !g.correct ? 'ohhh' : 'certo');
     }
     if (res.tipo === 'desafio') {
-      if (res.fa && res.fa.pid === me) { Snd.play('palmas'); setTimeout(() => Snd.play('bravo'), 1700); if (navigator.vibrate) navigator.vibrate([100, 80, 100]); return; }
+      if (res.fa && res.fa.pid === me) { Snd.play('palmas'); if (navigator.vibrate) navigator.vibrate([100, 80, 100]); return; }
       return Snd.play('palmas');
     }
     Snd.play('certo');
@@ -289,20 +319,20 @@
   }
   function optHtml(o, i, cls, act2 = 'answer') {
     const [b, s] = splitOpt(o);
-    return `<button class="opt ${cls}" data-act="${act2}" data-i="${i}"><b>${esc(b)}</b>${s ? `<span>${esc(s)}</span>` : ''}</button>`;
+    return `<button class="opt letra ${cls}" data-act="${act2}" data-i="${i}"><i class="ltr">${'ABCD'[i] || i + 1}</i><b>${esc(b)}</b>${s ? `<span>${esc(s)}</span>` : ''}</button>`;
   }
   const nameOf = (st, id) => (st.players.find((p) => p.id === id) || {}).name || '?';
   const fmt = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
   function screenSplash() {
     return `<div class="grow stack center fade-in" style="display:flex;flex-direction:column;justify-content:center">
-      <div class="logo">🎄🎉 DIZ LÁ A VERDADE!<small>Será que me conheces? 🤔😂</small></div>
+      <div class="logo">${ehAno() ? '🥂🎆' : '🎄🎉'} DIZ LÁ A VERDADE!<small>Será que me conheces? 🤔😂</small></div>
       ${HERO}
       <div class="spacer"></div>
       <button class="btn" data-act="splash-go">${code ? 'Vamos a isso! 🎉' : 'Começar 🎉'}</button>
       ${S.pid && code ? '' : '<p class="small" style="margin:14px 0 0">Primeiro, uma explicação rápida de como se joga. 😉</p>'}
       <p class="small" style="margin:0;opacity:.8">👆 Toca no ecrã para ouvires as gargalhadas da casa!</p>
-      <p class="small muted">🔊 <b>Liga o som</b> e desliga o modo silencioso — o Pai Natal tem coisas para dizer!</p>
+      <p class="small muted">🔊 <b>Liga o som</b> e desliga o modo silencioso — ${ehAno() ? 'há gargalhadas e surpresas à tua espera!' : 'o Pai Natal tem coisas para dizer!'}</p>
       <p class="credit">Um jogo criado por ${AUTORA}</p>
     </div>`;
   }
@@ -331,36 +361,27 @@
   function screenInfo() {
     return `<div class="stack fade-in">
       <div class="h2 center">🎄 O que é o «Diz lá a verdade!»?</div>
-      <p class="center" style="margin:0">Um jogo social para jogar <b>à mesa, ao vivo</b>, com amigos, família ou colegas — cada pessoa no seu telemóvel. O objetivo é rir, surpreender e descobrir <b>se conheces mesmo quem está ao teu lado</b>. 😏</p>
+      <p class="center" style="margin:0">Um jogo para jogar <b>em grupo</b>, cada um no seu telemóvel: descobre <b>se conheces mesmo quem está ao teu lado</b> — e ri muito pelo caminho. 😏</p>
       <div class="facts">
-        <div><b>3 a 30</b>jogadores</div>
+        <div><b>2 a 30</b>jogadores</div>
         <div><b>20–45 min</b>de gargalhadas</div>
-        <div><b>📱</b>só precisas do telemóvel</div>
-        <div><b>🔊</b>som ligado: o Pai Natal fala!</div>
+        <div><b>📱</b>só o telemóvel</div>
+        <div><b>🔊</b>som ligado!</div>
       </div>
-      <div class="card glass center" style="border-color:var(--gold)"><b style="font-size:18px">🔊 Importante: joga com o som ligado!</b><br>Sobe o volume do telemóvel e <b>desliga o modo silencioso</b> (no iPhone, o botão de lado). O jogo tem gargalhadas, aplausos, rufar de tambores e o Pai Natal a falar — sem som perde metade da graça! 🎅</div>
       <div class="card">
-        <h3>🎲 Como se joga</h3>
+        <h3>🎲 Em resumo</h3>
         <ul class="steps">
-          <li><span class="ic">✍️</span><div><b>Entra com o teu nome.</b> Quem se inscreve primeiro, joga primeiro!</div></li>
-          <li><span class="ic">🟢</span><div><b>Na tua vez</b>, aparece-te uma pergunta divertida. Responde com sinceridade… ninguém a vê até ao momento da revelação!</div></li>
-          <li><span class="ic">🔴</span><div><b>Os outros tentam adivinhar</b> o que respondeste. Quem acerta mais depressa ganha mais pontos.</div></li>
-          <li><span class="ic">🤫</span><div><b>Tudo anónimo:</b> no fim de cada pergunta só aparece a resposta de quem tem a vez. Ninguém vê o que os outros tentaram adivinhar — cada um só sabe, no seu telemóvel, se acertou. Nas votações aparece quantos votos cada pessoa recebeu, mas nunca quem votou em quem.</div></li>
-          <li><span class="ic">🙈</span><div><b>Pergunta difícil? Podes passar!</b> Mas há castigo: na ronda seguinte não ganhas pontos — nem votos, nem palmas. As votações não se podem passar.</div></li>
-          <li><span class="ic">👉</span><div>Há também <b>votações</b> («Quem é mais provável?») e <b>desafios</b> para representar — aí, as palmas dão pontos. 👏</div></li>
-          <li><span class="ic">🏆</span><div><b>No fim:</b> pódio, títulos da noite e uma imagem para partilhares no <b>Instagram</b>, WhatsApp ou Facebook.</div></li>
+          <li><span class="ic">🟢</span><div><b>Na tua vez</b>, respondes com sinceridade a uma pergunta divertida.</div></li>
+          <li><span class="ic">🔴</span><div><b>Os outros adivinham</b> o que respondeste. Quem acerta mais depressa ganha mais pontos.</div></li>
+          <li><span class="ic">🤫</span><div><b>Tudo anónimo:</b> só se revela a resposta de quem tem a vez.</div></li>
+          <li><span class="ic">👏</span><div>Há <b>votações</b> e <b>desafios</b>: cada um tem <b>20 palmas</b> para o jogo todo.</div></li>
+          <li><span class="ic">🏆</span><div>No fim: <b>pódio</b>, títulos da noite e imagem para partilhar.</div></li>
         </ul>
       </div>
-      <div class="card stack">
-        <h3>🎁 Perguntas em 5 categorias</h3>
-        <p style="margin:0">Quem cria a sala escolhe o tema: <b>🎄 Natal</b> (100 perguntas) ou um dos outros 20 temas, com 20 perguntas cada — do <b>💼 Escritório</b> aos <b>🎉 Santos Populares</b>, das <b>🎬 Séries</b> à <b>👨‍👩‍👧 Família</b>. Pode escolher <b>vários temas ao mesmo tempo</b>, ou <b>🎲 Todos</b>!</p>
-        <div class="cats"><span>🪞 A minha personalidade</span><span>☕ Situações do quotidiano</span><span>🤫 Confessa lá!</span><span>👉 Quem é mais provável?</span><span>🎁 Surpresa e desafios</span></div>
-        <p style="margin:0;color:var(--muted)">Nada de cultura geral nem perguntas constrangedoras: só humor, para todas as idades adultas. Os pontos ficam secretos até ao fim! 🤫</p>
-      </div>
+      <p class="center small" style="margin:0;color:var(--muted)">🔊 Sobe o volume e desliga o modo silencioso — sem som perde metade da graça!</p>
       <button class="btn" data-act="info-go">Percebido, vamos jogar! 🎉</button>
     </div>`;
   }
-
   function screenHome() {
     return `<div class="stack fade-in">
       <div class="logo" style="font-size:42px">DIZ LÁ A VERDADE!</div>
@@ -396,12 +417,11 @@
     if (!sel.length) return '⚠️ Escolhe pelo menos um tema.';
     const n = totalEscolhido();
     const quais = sel.length === todos ? 'todos os temas' : sel.length === 1 ? '1 tema' : `${sel.length} temas`;
-    return `✅ ${quais} · <b>${n} perguntas</b>${n <= 40 ? ' · com poucas perguntas, sugerimos 60 pontos para vencer.' : ''}`;
+    return `✅ ${quais} · <b>${n} perguntas</b>`;
   }
   function ajustarPontos() {
     const n = totalEscolhido();
-    if (n <= 40 && S.setup.target === 100) S.setup.target = 60;
-    if (n > 40 && S.setup.target === 60) S.setup.target = 100;
+    return n;
   }
 
   function screenSetup() {
@@ -419,8 +439,22 @@
         ${s.mode === 'equipas' ? `<div><label class="lbl">Número de equipas</label>
           <div class="seg">${[2, 3, 4].map((n) => `<button data-act="set-teams" data-v="${n}" class="${s.nTeams === n ? 'on' : ''}">${n}</button>`).join('')}</div>
           <p class="small" style="color:var(--muted);margin:8px 0 0">A app sorteia as equipas — ninguém escolhe ninguém. Equipas com menos pessoas recebem bónus no final.</p></div>` : ''}
-        <div><label class="lbl">Pontos para vencer</label>
-          <div class="seg">${[60, 100, 150].map((n) => `<button data-act="set-target" data-v="${n}" class="${s.target === n ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+        <div><label class="lbl">📍 Onde vão jogar?</label>
+          <div class="seg"><button data-act="set-distancia" data-v="0" class="${!s.distancia ? 'on' : ''}">🍽️ Juntos</button><button data-act="set-distancia" data-v="1" class="${s.distancia ? 'on' : ''}">🌍 À distância</button></div>
+          <p class="small" style="color:var(--muted);margin:8px 0 0">${s.distancia ? 'À distância, as perguntas de representar (desafios e representações) não entram no jogo. Aconselhamos uma videochamada ao mesmo tempo.' : 'Todos no mesmo sítio: com desafios de representar e palmas.'}</p></div>
+        <div><label class="lbl">📷 Foto da sala <span style="font-weight:600;color:var(--muted)">(opcional)</span></label>
+          ${s.foto ? `<div class="fotoprev" style="background-image:url('${s.foto}')"><button class="tsel" data-act="foto-tirar" style="width:auto">✖ Tirar</button></div>` : '<label class="tsel fotobtn" for="foto-in">📷 Escolher foto</label>'}
+          <input id="foto-in" type="file" accept="image/*" data-foto="setup" hidden>
+          <p class="small" style="color:var(--muted);margin:8px 0 0">A mesa de Natal, a sala, o escritório… Aparece enquanto as pessoas entram e no pódio — para parecer que estão todos no mesmo sítio, mesmo à distância. É apagada 1 hora depois do fim do jogo.</p></div>
+        <div><label class="lbl">🙋 Perguntas personalizadas</label>
+          <div class="seg"><button data-act="set-pessoais" data-v="1" class="${s.pessoais ? 'on' : ''}">Sim</button><button data-act="set-pessoais" data-v="0" class="${!s.pessoais ? 'on' : ''}">Não</button></div>
+          <p class="small" style="color:var(--muted);margin:8px 0 0">Enquanto esperam, cada jogador responde a 3 perguntas rápidas (comida preferida, uma mania…). As respostas aparecem no jogo: «Quem disse isto?» e «Qual é a resposta de…?».</p></div>
+        <div><label class="lbl">🎨 Cores do jogo</label>
+          ${coresBotoes(s.cores, 'set-cores')}
+          <p class="small" style="color:var(--muted);margin:8px 0 0">As cores valem para todos os telemóveis. As 🥂 são para a passagem de ano: brilhos dourados em vez de neve.</p></div>
+        <div><label class="lbl">⏱️ Duração do jogo</label>
+          <div class="seg">${DUR.map(([v, n]) => `<button data-act="set-duracao" data-v="${v}" class="${s.duracao === v ? 'on' : ''}">${n}</button>`).join('')}</div>
+          <p class="small" style="color:var(--muted);margin:8px 0 0">Os pontos para vencer são calculados quando o jogo começar, conforme o número de jogadores (ex.: com 10 jogadores — curto 50, médio 75, longo 150 pontos).</p></div>
         <div><label class="lbl" for="hemail">O teu email <span style="font-weight:600;color:var(--muted)">(opcional)</span></label>
           <input id="hemail" type="text" inputmode="email" autocomplete="email" placeholder="para receberes o pódio final" value="${esc(s.email)}">
           <p class="small" style="color:var(--muted);margin:6px 0 0">📧 No fim do jogo enviamos-te o pódio e a classificação completa.</p></div>
@@ -430,6 +464,14 @@
     </div>`;
   }
 
+  const DUR = [['curto', '⚡ Curto'], ['medio', '🎯 Médio'], ['longo', '🏆 Longo']];
+  // meta de pontos nas inscrições (muda conforme entram jogadores)
+  function metaHtml(st) {
+    const m = st.metas || {}, d = st.duracao || 'medio', nome = (DUR.find((x) => x[0] === d) || DUR[1])[1];
+    return `<div class="card glass center small">🏁 <b>Meta: ${m[d] || st.target} pontos</b> (${nome}, com ${st.players.length} ${st.players.length === 1 ? 'jogador' : 'jogadores'})
+      ${st.me && st.me.host ? `<div class="seg" style="margin-top:8px">${DUR.map(([v, n]) => `<button data-act="duracao" data-v="${v}" class="${d === v ? 'on' : ''}">${n}<br><small>${m[v] || ''} pts</small></button>`).join('')}</div>` : ''}
+      <div style="opacity:.8;margin-top:4px">A meta acompanha o número de jogadores e fica fixa quando o jogo começar.</div></div>`;
+  }
   function screenWelcome() {
     return `<div class="stack fade-in">
       <div class="h2 center">🎅 Bem-vindos!</div>
@@ -452,31 +494,26 @@
   function rulesCard(st) {
     const N = st ? Math.max(st.players.length, 2) : 8;
     return `<div class="card stack small" style="font-size:15px">
-      <h3>📜 Regras do jogo</h3>
+      <h3>📜 Regras em resumo</h3>
       <ul>
-        <li>🔊 <b>Joga com o som ligado</b> e o modo silencioso desligado — há sons em quase todas as jogadas!</li>
-        <li>Na tua vez, aparece uma pergunta só para ti: <b>responde com sinceridade</b> (o teu ecrã fica <b style="color:var(--ok)">verde</b>).</li>
-        <li>Os outros (ecrã <b style="color:var(--red)">vermelho</b>) tentam <b>adivinhar o que respondeste</b> — e podem responder logo, <b>mesmo antes de ti</b>. Não há volta atrás: a resposta escolhida fica bloqueada.</li>
-        <li>⏱️ Há <b>1 minuto e meio</b> para responder a cada pergunta. A pergunta só fecha quando todos responderem ou o tempo acabar.</li>
-        <li>🤫 <b>As tentativas são anónimas:</b> só se revela a resposta de quem tem a vez; cada um vê apenas se acertou. Nas votações, ninguém sabe quem votou em quem.</li>
-        <li>Em <b>«Quem é mais provável?»</b> toda a gente vota num jogador.</li>
-        <li>🙈 <b>Podes passar a pergunta</b> na tua vez, mas <b>na ronda seguinte não ganhas pontos</b> (nem votos, nem palmas). As votações não se podem passar.</li>
-        <li>Nos <b>desafios</b>, quem tem a vez representa e os outros dão palmas 👏.</li>
-        <li>A pontuação fica <b>secreta até ao fim</b>! 🤫</li>
-        <li>O jogo acaba quando alguém chega aos <b>${st ? st.target : 100} pontos</b> ou quando 2/3 dos jogadores carregarem em «Terminar».</li>
+        <li>🟢 <b>Na tua vez</b>, responde com sinceridade. 🔴 Os outros tentam adivinhar — e podem responder antes de ti.</li>
+        <li>⏱️ <b>1 minuto e meio</b> por pergunta. Respostas A, B, C ou D, sem volta atrás.</li>
+        <li>🤫 <b>Anónimo:</b> cada um só vê se acertou; nas votações ninguém sabe quem votou em quem.</li>
+        <li>👉 <b>Votações:</b> toda a gente vota — até em si própria.</li>
+        <li>👏 <b>Desafios:</b> tens <b>${st ? st.cfg.palmasPorJogador || 20 : 20} palmas</b> para o jogo todo. Gasta-as bem!</li>
+        <li>🙈 <b>Passar</b> a pergunta? Pode ser, mas na ronda seguinte não ganhas pontos.</li>
+        ${st && st.distancia ? '<li>🌍 <b>Jogo à distância:</b> sem desafios de representar. Usem as reações 😂 😮 👏 ❤️ para se rirem juntos!</li>' : '<li>😂 Na revelação e no pódio, toca nos emojis para reagir — aparecem no ecrã de todos!</li>'}
+        ${st && st.pessoais ? '<li>🙋 <b>Perguntas personalizadas:</b> as vossas respostas aparecem no jogo — «Quem disse isto?» (quem escreveu ganha pontos se ninguém o descobrir) e «Qual é a resposta de…?».</li>' : ''}
       </ul>
-      <h3>🏆 Como ganhar pontos?</h3>
+      <h3>🏆 Pontos (secretos até ao fim)</h3>
       <ul>
-        <li>⚡ Quanto mais rápido acertares, mais pontos ganhas!</li>
-        <li>🥇 1.º a acertar: pontos iguais ao número de jogadores · 🥈 2.º: menos 1 · 🥉 3.º: menos 2… até 1 ponto.</li>
-        <li>❌ Resposta errada? ZERO pontos!</li>
-        <li>👉 «Quem é mais provável?»: 1 ponto por cada voto que recebes.</li>
-        <li>👏 Desafios: ${st ? st.cfg.pontosPalma : 2} pontos por cada pessoa que aplaude (podes bater palmas muitas vezes: quem der mais ouve «Bravo! Bravo!») · 🏅 Prémio especial: +${st ? st.cfg.bonusPremio : 5} pontos.</li>
+        <li>⚡ Acertar: o 1.º ganha ${N} pontos, o 2.º ${N - 1}, o 3.º ${Math.max(1, N - 2)}… Errar: 0.</li>
+        <li>👉 1 ponto por voto recebido · 👏 ${st ? st.cfg.pontosPalma : 2} pontos por cada pessoa que te aplaude · 🏅 Prémio: +${st ? st.cfg.bonusPremio : 5}.</li>
+        <li>🏁 Fim aos <b>${st ? st.target : 100} pontos</b> ou quando 2/3 carregarem em «Terminar».</li>
       </ul>
-      <p style="margin:0">🎯 Exemplo: com ${N} jogadores, o primeiro a acertar ganha ${N} pontos, o segundo ${N - 1}, o terceiro ${Math.max(1, N - 2)}…</p>
-      <p style="margin:0">😂 Aqui, pensar depressa vale pontos… pensar mal dá conversa para o resto do Natal!</p>
     </div>`;
   }
+
 
   function screenName(st) {
     if (st.phase === 'winner' || st.phase === 'final') {
@@ -518,15 +555,45 @@
       <div class="h2 center">Inscrições abertas! ✍️</div>
       ${st.tema ? `<p class="center" style="margin:-4px 0 0"><span class="catchip">${st.tema.emoji} ${st.tema.lista && st.tema.lista.length > 1 ? 'Temas' : 'Tema'}: ${esc(st.tema.lista && st.tema.lista.length > 4 && st.tema.id !== 'mistura' ? `${st.tema.lista.length} temas escolhidos` : st.tema.nome)}</span></p>` : ''}
       ${me.host ? '<p class="center muted small" style="margin-top:2px">⏳ Sem limite de tempo: tu dás início ao jogo quando toda a gente estiver cá.</p>' : ''}
+      ${fotoHtml(st, '📸 Estamos todos aqui!')}
+      ${st.distancia ? '<div class="card glass center">🌍 <b>Jogo à distância:</b> abram uma videochamada (WhatsApp, Teams, Zoom…) para se verem e ouvirem as gargalhadas! Neste modo não há desafios de representar.</div>' : ''}
+      ${me.host ? `<div class="row" style="justify-content:center;gap:8px"><label class="tsel" for="foto-in-lobby" style="flex:none;width:auto;cursor:pointer">📷 ${st.foto ? 'Trocar a foto da sala' : 'Pôr uma foto da sala'}</label>${st.foto ? '<button class="tsel" style="flex:none;width:auto" data-act="foto-sala-tirar">✖ Tirar</button>' : ''}<input id="foto-in-lobby" type="file" accept="image/*" data-foto="sala" hidden></div>` : ''}
+      ${pessoaisCard(st)}
+      ${metaHtml(st)}
+      ${me.host ? `<details class="card glass small"><summary style="cursor:pointer;font-weight:800">🎨 Cores do jogo: ${esc((TEMAS_CORES[st.cores] || TEMAS_CORES.natal).nome)}</summary>${coresBotoes(st.cores, 'cores')}</details>` : ''}
       <div class="card">
         <span class="ribbon">${st.players.length} ${st.players.length === 1 ? 'jogador' : 'jogadores'}</span>
-        <ul class="plist" style="margin-top:8px">${st.players.map((p, i) => `<li class="${p.on ? '' : 'off'}"><span class="num">${i + 1}</span><span class="${p.id === me.id ? 'me' : ''}">${esc(p.name)}</span>${p.id === me.id ? '<span class="tag">tu</span>' : ''}</li>`).join('')}</ul>
+        <ul class="plist" style="margin-top:8px">${st.players.map((p, i) => `<li class="${p.on ? '' : 'off'}">${me.host && p.id !== me.id ? `<button class="xbtn" data-act="retirar" data-id="${p.id}" data-nome="${esc(p.name)}" aria-label="Retirar ${esc(p.name)}">✖</button>` : ''}<span class="num">${i + 1}</span><span class="${p.id === me.id ? 'me' : ''}">${esc(p.name)}</span>${p.id === me.id ? '<span class="tag">tu</span>' : ''}</li>`).join('')}</ul>
       </div>
       ${st.mode === 'equipas' ? '<p class="center small muted">👥 Modo equipas: a app sorteia as equipas quando o jogo começar.</p>' : ''}
       ${me.host ? `<button class="btn red" data-act="start" ${st.players.length < 2 ? 'disabled' : ''}>Começar o jogo! 🚀</button>${st.players.length < 2 ? '<p class="center small muted" style="margin:6px 0 0">São precisos pelo menos 2 jogadores.</p>' : '<p class="center small muted" style="margin:6px 0 0">Carrega só quando toda a gente estiver na lista 👆</p>'}` : `<p class="center muted">⏳ À espera que ${esc(st.hostName || 'quem criou a sala')} comece o jogo…</p>`}
       ${shareBlock()}
       ${rulesCard(st)}
     </div>`;
+  }
+
+  // perguntas personalizadas: cada jogador responde a 3 enquanto espera
+  function pessoaisCard(st) {
+    const P = st.pessoais; if (!P) return '';
+    const falta = P.minhas.filter((x) => !x.feita), feitas = P.minhas.length - falta.length;
+    let html = '';
+    if (falta.length) {
+      const q = falta[0];
+      html = `<div class="card stack pessoal">
+        <span class="ribbon">🙋 ${feitas + 1} de ${P.minhas.length}</span>
+        <h3 style="margin:6px 0 0">Enquanto esperamos… responde rápido!</h3>
+        <label class="lbl" for="pessoal-txt" style="font-size:18px">${esc(q.pergunta)}</label>
+        <input id="pessoal-txt" type="text" maxlength="30" autocomplete="off" placeholder="Resposta curta (máx. 30 letras)" data-qid="${esc(q.id)}">
+        <div class="row"><button class="btn red" data-act="pessoal-ok" data-qid="${esc(q.id)}">Guardar ✍️</button><button class="btn ghost small" style="width:auto" data-act="pessoal-saltar" data-qid="${esc(q.id)}">Saltar</button></div>
+        <p class="small" style="margin:28px 0 0;color:var(--muted)">🤫 Ninguém vê de quem é cada resposta. Vão aparecer misturadas no jogo!</p>
+      </div>`;
+    } else if (P.minhas.length) html = `<div class="card glass center">✅ Respostas guardadas! Vão aparecer no jogo… 🤫</div>`;
+    if (P.lista && P.lista.length) {
+      html += `<details class="card pessoal-lista"><summary>👀 Ver as respostas do grupo (${P.lista.length}) — sem nomes</summary>
+        <p class="small" style="margin:6px 0;color:var(--muted)">Se alguma não for adequada, retira-a e não aparece no jogo.</p>
+        <ul>${P.lista.map((x) => `<li><span><small>${esc(x.curta)}</small><br>${esc(x.texto)}</span><button class="tsel" style="flex:none;width:auto" data-act="pessoal-retirar" data-id="${esc(x.id)}">✖ Retirar</button></li>`).join('')}</ul></details>`;
+    }
+    return html;
   }
 
   function screenIntro(st) {
@@ -552,17 +619,37 @@
   function topbar(st) {
     const r = st.round;
     return `<div class="topbar">
-      <button class="endbtn ${st.iVotedEnd ? 'on' : ''}" data-act="end">⏹ Terminar <small>${st.endVotes}/${st.endNeeded}</small></button>
+      <div style="display:flex;gap:6px"><button class="endbtn ${st.iVotedEnd ? 'on' : ''}" data-act="end">⏹ Terminar <small>${st.endVotes}/${st.endNeeded}</small></button>${st.me && st.me.host ? `<button class="endbtn ${S.painel ? 'on' : ''}" data-act="painel" aria-label="Controlos">⚙️</button>` : ''}</div>
       ${r ? `<span class="roundno">#${r.n}</span>` : ''}
-      ${r ? `<div class="turnchip">${r.isFocus ? 'É a tua vez!' : 'Vez de:'}<b>${esc(r.focus ? r.focus.name : '')}</b></div>` : '<span></span>'}
+      ${r ? (r.q.pessoal === 'quem' ? '<div class="turnchip">Todos jogam<b>🙋</b></div>' : `<div class="turnchip">${r.isFocus ? 'É a tua vez!' : 'Vez de:'}<b>${esc(r.focus ? r.focus.name : '')}</b></div>`) : '<span></span>'}
     </div>`;
   }
 
+  // lista de votação: toda a gente, incluindo o próprio jogador (pode votar em si)
+  function votosHtml(st, r, me) {
+    const lista = st.players.slice().sort((a, b) => (a.id === me.id) - (b.id === me.id));
+    return `<div class="people opts ${r.myVote ? 'locked' : ''}">${lista.map((p) => `<button class="opt ${r.myVote ? (r.myVote === p.id ? 'sel' : 'dim') : ''}" data-act="vote" data-id="${p.id}"><b>${esc(p.name)}${p.id === me.id ? ' <span class="eu">(eu 🙋)</span>' : ''}</b></button>`).join('')}</div>`
+      + (r.myVote ? '<div class="lockmsg">🗳️ Voto registado!</div>' : '');
+  }
+  const palmasTxt = (n) => n > 0 ? `Tens <b>${n}</b> ${n === 1 ? 'palma' : 'palmas'} para o jogo todo` : 'Já deste as tuas palmas todas! 🙌';
   function screenQuestion(st) {
     const r = st.round, q = r.q, me = st.me, fn = esc(r.focus ? r.focus.name : '');
     const total = ((st.cfg.tempo || {})[q.tipo] || 90) * 1000;
     let body = '', banner = '';
-    if (q.tipo === 'escolha' || q.tipo === 'simnao') {
+    if (q.pessoal === 'quem') {
+      const mine = r.myChoice;
+      banner = r.souAutor ? '🤫 <b>Esta resposta é tua!</b> Faz cara de inocente… ganhas pontos por cada pessoa que não te descobrir.'
+        : '🕵️ <b>Quem escreveu isto?</b> Quanto mais depressa acertares, mais pontos!';
+      body = `<div class="card truth center" style="margin-bottom:10px"><div class="who">${esc(q.curta)} · «${esc(q.pergunta)}»</div><div class="ans"><b>«${esc(q.resposta)}»</b></div></div>`;
+      if (!r.souAutor) body += `<div class="people opts ${mine !== null ? 'locked' : ''}">${r.options.map((n, i) => `<button class="opt ${mine === null ? '' : mine === i ? 'sel' : 'dim'}" data-act="answer" data-i="${i}"><b>${esc(n)}</b></button>`).join('')}</div>`
+        + (mine !== null ? '<div class="lockmsg">🔒 Palpite registado!</div>' : '');
+    } else if (q.pessoal === 'sobre') {
+      const mine = r.myChoice;
+      banner = r.souAutor ? '😏 <b>Esta pergunta é sobre ti!</b> Escreveste esta resposta no início… vamos ver se te conhecem!'
+        : `🔴 <b>O que é que ${fn} respondeu no início do jogo?</b> As outras opções são respostas de colegas!`;
+      body = `<div class="opts locked-auto ${mine !== null || r.souAutor ? 'locked' : ''}">${r.options.map((o, i) => optHtml(o, i, r.souAutor ? (i === mine ? 'sel' : 'dim') : mine === null ? '' : mine === i ? 'sel' : 'dim')).join('')}</div>`;
+      if (mine !== null && !r.souAutor) body += '<div class="lockmsg">🔒 Resposta registada!</div>';
+    } else if (q.tipo === 'escolha' || q.tipo === 'simnao') {
       const mine = r.myChoice;
       banner = r.isFocus ? '🟢 <b>É a tua vez!</b> Responde com sinceridade… os outros vão tentar adivinhar!'
         : `🔴 <b>O que é que ${fn} vai responder?</b> Podes responder já, não precisas de esperar — quanto mais rápido, mais pontos!`;
@@ -573,9 +660,7 @@
       if (mine !== null) body += `<div class="lockmsg">🔒 Resposta registada!${!r.isFocus && !r.focusAnswered ? ` ${fn} ainda está a pensar…` : ''}</div>`;
     } else if (q.tipo === 'votacao') {
       banner = r.isFocus ? '📣 <b>Lê a pergunta em voz alta!</b> Depois vota — toda a gente vota.' : `👉 <b>Toda a gente vota!</b> Escolhe quem achas que é mais provável.`;
-      const others = st.players.filter((p) => p.id !== me.id);
-      body = `<div class="people opts ${r.myVote ? 'locked' : ''}">${others.map((p) => `<button class="opt ${r.myVote ? (r.myVote === p.id ? 'sel' : 'dim') : ''}" data-act="vote" data-id="${p.id}"><b>${esc(p.name)}</b></button>`).join('')}</div>`;
-      if (r.myVote) body += '<div class="lockmsg">🗳️ Voto registado!</div>';
+      body = votosHtml(st, r, me);
     } else if (q.tipo === 'premio') {
       if (r.isFocus && !r.prize) {
         banner = '🏅 <b>É a tua vez!</b> Inventa um prémio divertido. Depois todos votam em quem o merece.';
@@ -585,9 +670,7 @@
         body = '<div class="drum">🎁</div>';
       } else {
         banner = `🏅 Prémio: <b>«${esc(r.prize)}»</b> — quem é que o merece? Vota! (+${st.cfg.bonusPremio} pontos para o mais votado)`;
-        const others = st.players.filter((p) => p.id !== me.id);
-        body = `<div class="people opts ${r.myVote ? 'locked' : ''}">${others.map((p) => `<button class="opt ${r.myVote ? (r.myVote === p.id ? 'sel' : 'dim') : ''}" data-act="vote" data-id="${p.id}"><b>${esc(p.name)}</b></button>`).join('')}</div>`;
-        if (r.myVote) body += '<div class="lockmsg">🗳️ Voto registado!</div>';
+        body = votosHtml(st, r, me);
       }
     } else if (q.tipo === 'desafio') {
       if (r.isFocus) {
@@ -598,13 +681,18 @@
       } else {
         banner = `👀 <b>Olhos em ${fn}!</b> Se gostares da atuação, dá-lhe palmas.`;
         body = `${r.exemplo ? `<div class="hint"><b>💡 Inspiração para ${fn}:</b> ${esc(r.exemplo)}</div>` : ''}
-          <button class="clap ${r.iClapped ? 'done' : ''}" data-act="palmas" aria-label="Dar palmas">👏</button>
-          <div class="status">${r.myTaps ? `Deste ${r.myTaps} ${r.myTaps === 1 ? 'palma' : 'palmas'}! Continua… quem der mais palmas ganha um «Bravo!» 🎉` : 'Toca (muitas vezes!) para dar palmas'} · ${r.taps} no total</div>
+          <div class="palmabolsa">👏 ${palmasTxt(me.palmas)}</div>
+          <button class="clap ${r.iClapped ? 'done' : ''} ${me.palmas > 0 ? '' : 'vazio'}" data-act="palmas" aria-label="Dar palmas" ${me.palmas > 0 ? '' : 'disabled'}>👏</button>
+          <div class="status">${r.myTaps ? `Deste ${r.myTaps} ${r.myTaps === 1 ? 'palma' : 'palmas'} nesta atuação! Quem der mais ganha um «Bravo!» 🎉` : 'Toca para dar palmas — mas guarda algumas para os próximos desafios!'} · ${r.taps} no total</div>
           ${me.host ? '<div class="spacer"></div><button class="btn ghost small" data-act="done">Terminar desafio</button>' : ''}`;
       }
     }
+    if (r.bloqueioAte && srvNow() < r.bloqueioAte) {
+      banner = '⏳ <b>Pausa das palmas!</b> Tira os dedos do ecrã… a pergunta abre daqui a pouco.';
+      body = `<div class="pausa"><div class="num" data-desbloqueio="${r.bloqueioAte}">${Math.ceil((r.bloqueioAte - srvNow()) / 1000)}</div></div>`;
+    }
     const counter = (q.tipo !== 'desafio' && (q.tipo !== 'premio' || r.prize)) ? `<div class="status">${r.responded} de ${r.expected} já responderam</div>` : '';
-    const canPass = r.isFocus && q.tipo !== 'votacao' && r.myChoice === null && !r.prize;
+    const canPass = r.isFocus && !q.pessoal && q.tipo !== 'votacao' && r.myChoice === null && !r.prize && !(r.bloqueioAte && srvNow() < r.bloqueioAte);
     const passBtn = canPass ? '<div class="spacer"></div><button class="btn ghost small" data-act="pass">🙈 Passar a pergunta</button><p class="small center muted" style="margin:6px 0 0">Se passares, na próxima ronda não ganhas pontos.</p>' : '';
     const pen = r.penalized ? `<div class="mailnote" style="margin-bottom:12px">${r.penalized.id === me.id ? '⛔ Passaste a pergunta anterior: <b>nesta ronda não ganhas pontos!</b>' : `⛔ ${esc(r.penalized.name)} passou a pergunta anterior e nesta ronda não ganha pontos. 😈`}</div>` : '';
     return `<div class="fade-in">
@@ -613,10 +701,12 @@
       <div class="qtext">${esc(q.texto)}</div>
       ${timerHtml(r.deadline, total)}
       ${pen}
+      ${st.avisoSalto ? '<div class="mailnote" style="margin-bottom:10px">⏭ A pergunta anterior foi saltada por quem criou a sala.</div>' : ''}
       <div class="rolebanner">${banner}</div>
       ${body}
       ${counter}
       ${passBtn}
+      ${painelHost(st)}
     </div>`;
   }
 
@@ -632,12 +722,16 @@
       else if (res.todosIguais) head = '🤣 Toda a gente pensou o mesmo!';
       else if (res.ninguem) head = '😱 A resposta que ninguém esperava!';
       else head = '🎉 A verdade!';
-      if (!res.semResposta) {
+      if (q.pessoal === 'quem') {
+        head = res.ninguem ? `🙊 Ninguém adivinhou! Foi ${esc(res.autor ? res.autor.name : '')}!` : `🙊 Foi ${esc(res.autor ? res.autor.name : '')}!`;
+        main += `<div class="card truth center"><div class="who">${esc(q.curta)}</div><div class="ans"><b>«${esc(q.resposta)}»</b>escrito por ${esc(res.autor ? res.autor.name : '')}</div></div>`;
+      } else if (!res.semResposta) {
         const [b, s] = splitOpt(r.options[res.correct]);
-        main += `<div class="card truth"><div class="who">A verdade de ${fn}</div><div class="ans"><b>${esc(q.tipo === 'simnao' ? (res.correct === 0 ? '👍 Sim!' : '👎 Não!') : b)}</b>${s ? esc(s) : ''}</div></div>`;
+        main += `<div class="card truth"><div class="who">A verdade de ${fn}</div><div class="ans"><b>${esc(q.tipo === 'simnao' ? (res.correct === 0 ? '👍 Sim!' : '👎 Não!') : `${'ABCD'[res.correct] || ''}. ${b}`)}</b>${s ? esc(s) : ''}</div></div>`;
       }
       const g = res.myGuess;
-      if (r.isFocus && !res.semResposta) main += `<div class="mine neu">${res.ninguem ? 'Ninguém adivinhou a tua resposta! 🕵️' : 'Esta foi a tua resposta! 😏 As tentativas dos outros ficam em segredo.'}</div>`;
+      if (r.souAutor && q.pessoal === 'quem') main += `<div class="mine ok">${res.enganados ? `🤫 Enganaste ${res.enganados} ${res.enganados === 1 ? 'pessoa' : 'pessoas'}! +${Math.min(5, res.enganados)} ${Math.min(5, res.enganados) === 1 ? 'ponto' : 'pontos'}` : '😅 Toda a gente te descobriu!'}</div>`;
+      else if (r.isFocus && !res.semResposta) main += `<div class="mine neu">${res.ninguem ? 'Ninguém adivinhou a tua resposta! 🕵️' : 'Esta foi a tua resposta! 😏 As tentativas dos outros ficam em segredo.'}</div>`;
       else if (g && g.correct) main += `<div class="mine ok">✅ Acertaste! ${g.rank === 1 ? '🥇 Foste o mais rápido!' : `Foste o ${g.rank}.º a acertar.`}</div>`;
       else if (g) main += `<div class="mine ko">❌ Ohhh… tenta de novo!</div>`;
       else if (!r.isFocus) main += `<div class="mine neu">Não respondeste a tempo ⏰</div>`;
@@ -657,7 +751,7 @@
       head = `👏 ${res.taps || 0} ${res.taps === 1 ? 'palma' : 'palmas'} para ${fn}!`;
       main += `<div class="mine neu">${res.palmas ? `Grande atuação! 🌟 ${res.palmas} ${res.palmas === 1 ? 'pessoa aplaudiu' : 'pessoas aplaudiram'}.` : 'Plateia difícil esta noite… 😅'}</div>`;
       if (res.fa) main += res.fa.pid === me.id
-        ? `<div class="mine ok" style="font-size:24px">🗣️ Bravo! Bravo!<br><span style="font-size:16px">Foste quem deu mais palmas (${res.fa.n})! 👏</span></div>`
+        ? `<div class="mine ok" style="font-size:24px">👏 Bravo! Bravo!<br><span style="font-size:16px">Foste quem deu mais palmas (${res.fa.n})! 👏</span></div>`
         : `<div class="mine neu">🥇 Fã n.º 1: <b>${esc(nameOf(st, res.fa.pid))}</b>, com ${res.fa.n} palmas! 👏</div>`;
     }
     if (r.performer && r.rep) {
@@ -666,7 +760,7 @@
         <span class="ribbon">🎭 Versão com representação</span>
         <p style="margin:8px 0 0"><b>${isMe ? 'A app escolheu-te a ti! Levanta-te e representa:' : `${esc(r.performer.name)} foi escolhido/a para representar:`}</b></p>
         <div class="hint">${esc(r.rep)}</div>
-        ${isMe ? `<div class="status" style="color:var(--ink)">👏 ${r.repPalmas} palmas</div>` : `<button class="clap ${r.iRepClapped ? 'done' : ''}" data-act="palmas" aria-label="Dar palmas">👏</button><div class="status" style="color:var(--ink)">${r.iRepClapped ? 'Palmas dadas!' : 'Palmas para a representação!'} · ${r.repPalmas}</div>`}
+        ${isMe ? `<div class="status" style="color:var(--ink)">👏 ${r.repPalmas} palmas</div>` : `<div class="palmabolsa">👏 ${palmasTxt(me.palmas)}</div><button class="clap ${r.iRepClapped ? 'done' : ''} ${me.palmas > 0 ? '' : 'vazio'}" data-act="palmas" aria-label="Dar palmas" ${me.palmas > 0 ? '' : 'disabled'}>👏</button><div class="status" style="color:var(--ink)">${r.iRepClapped ? 'Palmas dadas!' : 'Palmas para a representação!'} · ${r.repPalmas}</div>`}
       </div>`;
     }
     const free = srvNow() > r.revealAt + st.cfg.proximaLivreSeg * 1000;
@@ -676,8 +770,10 @@
       <div class="qtext" style="font-size:20px;opacity:.85;margin:0">${esc(q.texto)}</div>
       <div class="bigbanner">${head}</div>
       ${main}
+      ${barraReacoes()}
       <div class="spacer"></div>
       ${nextBtn}
+      ${painelHost(st)}
     </div>`;
   }
 
@@ -693,17 +789,51 @@
     </div>`;
   }
 
+  // pódio: equipas (jogo por equipas) ou jogadores
+  function podioItens(st) {
+    const f = st.final;
+    if (f.teams) return f.teams.map((t) => ({ name: t.name, score: t.total, pos: t.pos || 1, membros: t.membros || [] }));
+    return f.ranking;
+  }
+  function minhaLinha(st) {   // frase «eu» para as imagens de partilha
+    const f = st.final, me = st.me, mine = f.ranking.find((x) => x.pid === me.id);
+    if (f.teams) { const t = f.teams.find((x) => (x.membros || []).some((m) => m.pid === me.id)); return t ? { pos: t.pos, txt: t.pos === 1 ? `${me.name}: a minha equipa venceu! 👑` : `${me.name}: ${t.name}, ${t.pos}.º lugar 🎉` } : null; }
+    return mine ? { pos: mine.pos, txt: mine.pos === 1 ? `${mine.name}: venci! 👑` : `${mine.name}: ${mine.pos}.º lugar, ${mine.score} pts 🎉` } : null;
+  }
+  // ---------- foto da sala
+  const fotoUrl = (st) => st && st.foto ? `/api/${code}/foto?v=${st.foto}` : null;
+  async function reduzirFoto(file) {   // reduz no telemóvel antes de enviar (máx. 1000 px)
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+      const k = Math.min(1, 1000 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.72);
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function enviarFoto(foto) {
+    const hk = S.hostKey || LS.get(`dlv:${code}:host`);
+    await api(`${code}/foto`, { hostKey: hk, foto });
+  }
+  const fotoHtml = (st, legenda) => fotoUrl(st) ? `<div class="fotosala" style="background-image:url('${fotoUrl(st)}')"><span>${legenda}</span></div>` : '';
   function screenFinal(st) {
-    const f = st.final, me = st.me, R = f.ranking;
+    const f = st.final, me = st.me, R = f.ranking, P = podioItens(st);
     const mine = R.find((x) => x.pid === me.id);
-    const pod = (i, cls, med) => R[i] ? `<div class="pod ${cls}"><div class="med">${med}</div><div class="nm">${esc(R[i].name)}</div><div class="pts">${R[i].score} pts</div><div class="blk">${R[i].pos}</div></div>` : '<div></div>';
+    const pod = (i, cls, med) => P[i] ? `<div class="pod ${cls}"><div class="med">${med}</div><div class="nm">${esc(P[i].name)}</div><div class="pts">${P[i].score} pts</div><div class="blk">${P[i].pos}</div></div>` : '<div></div>';
+    const minhaEq = f.teams ? f.teams.find((t) => (t.membros || []).some((m) => m.pid === me.id)) : null;
+    const medalha = (i) => ['🥇', '🥈', '🥉'][i] || `${i + 1}.º`;
     return `<div class="stack fade-in">
       <div class="logo" style="font-size:40px">🏆 Resultados</div>
-      <div class="podium">${pod(1, 'p2', '🥈')}${pod(0, 'p1', '🥇')}${pod(2, 'p3', '🥉')}</div>
-      ${mine ? `<div class="mine ${mine.msg ? 'neu' : 'ok'}">Ficaste em ${mine.pos}.º lugar com ${mine.score} ${mine.score === 1 ? 'ponto' : 'pontos'} ${mine.pos === 1 ? '👑' : mine.msg ? '🎄' : '🎉'}${mine.msg ? `<br><span style="font-weight:700;font-size:16px">${esc(mine.msg)}</span>` : ''}</div>` : ''}
-      ${f.teams ? `<div class="card"><h3>👥 Equipas</h3><ul class="glist">${f.teams.map((t, i) => `<li><span class="nm">${i === 0 ? '🏆 ' : ''}${esc(t.name)} <small style="color:var(--muted)">(${t.size})</small></span><span class="ch"><b style="color:var(--ink)">${t.total} pts</b>${t.bonus ? `<br><small>inclui +${t.bonus} de bónus</small>` : ''}</span></li>`).join('')}</ul></div>` : ''}
+      <div class="${fotoUrl(st) ? 'podiofoto' : ''}" ${fotoUrl(st) ? `style="background-image:url('${fotoUrl(st)}')"` : ''}><div class="podium">${pod(1, 'p2', '🥈')}${pod(0, 'p1', '🥇')}${pod(2, 'p3', '🥉')}</div></div>
+      ${minhaEq ? `<div class="mine ${minhaEq.pos === 1 ? 'ok' : 'neu'}">A tua equipa, <b>${esc(minhaEq.name)}</b>, ficou em ${minhaEq.pos}.º lugar ${minhaEq.pos === 1 ? '👑' : '🎉'}<br><span style="font-weight:700;font-size:15px">Fizeste ${mine ? mine.score : 0} ${mine && mine.score === 1 ? 'ponto' : 'pontos'} para a equipa.</span></div>` : ''}
+      ${mine && !f.teams ? `<div class="mine ${mine.msg ? 'neu' : 'ok'}">Ficaste em ${mine.pos}.º lugar com ${mine.score} ${mine.score === 1 ? 'ponto' : 'pontos'} ${mine.pos === 1 ? '👑' : mine.msg ? '🎄' : '🎉'}${mine.msg ? `<br><span style="font-weight:700;font-size:16px">${esc(mine.msg)}</span>` : ''}</div>` : ''}
+      ${f.teams ? `<div class="card"><h3>👥 Constituição das equipas</h3><div class="equipas">${f.teams.map((t, i) => `<div class="eqbox ${minhaEq === t ? 'minha' : ''}"><div class="eqtop"><span class="nm">${medalha((t.pos || i + 1) - 1)} ${esc(t.name)}</span><span class="ch"><b>${t.total} pts</b>${t.bonus ? ` <small>(+${t.bonus} bónus)</small>` : ''}</span></div><ul>${(t.membros || []).map((m) => `<li class="${m.pid === me.id ? 'me' : ''}"><span>${esc(m.name)}${m.pid === me.id ? ' (tu)' : ''}</span><span>${m.score} pts</span></li>`).join('')}</ul></div>`).join('')}</div></div>` : ''}
+      ${barraReacoes()}
+      ${f.momentos && f.momentos.length ? `<div class="card"><h3>✨ Os melhores momentos da noite</h3><div class="titles">${f.momentos.map((m) => `<div class="titlecard"><span class="ic">${m.icon}</span><div><b>${esc(m.titulo)}</b>${esc(m.texto)}</div></div>`).join('')}</div></div>` : ''}
       ${f.titles.length ? `<div class="card"><h3>🎖️ Títulos da noite</h3><div class="titles">${f.titles.map((t) => `<div class="titlecard"><span class="ic">${t.icon}</span><div><b>${esc(t.title)}</b>${esc(t.name)} <small>· ${esc(t.why)}</small></div></div>`).join('')}</div></div>` : ''}
-      ${R.length > 3 ? `<div class="card"><h3>💪 Fora do pódio… por agora!</h3><ul class="glist rank fora">${R.slice(3).map((x) => `<li class="${x.pid === me.id ? 'me' : ''}"><div><span class="nm">${x.pos}.º ${esc(x.name)}${x.pid === me.id ? ' (tu)' : ''}</span><small>${esc(x.msg || '')}</small></div><span class="ch"><b>${x.score} pts</b></span></li>`).join('')}</ul></div>` : ''}
+      ${f.teams ? `<div class="card"><h3>📋 Classificação individual</h3><ul class="glist rank">${R.map((x) => `<li class="${x.pid === me.id ? 'me' : ''}"><span class="nm">${x.pos}.º ${esc(x.name)}${x.pid === me.id ? ' (tu)' : ''}</span><span class="ch"><b>${x.score} pts</b></span></li>`).join('')}</ul></div>` : ''}
+      ${R.length > 3 && !f.teams ? `<div class="card"><h3>💪 Fora do pódio… por agora!</h3><ul class="glist rank fora">${R.slice(3).map((x) => `<li class="${x.pid === me.id ? 'me' : ''}"><div><span class="nm">${x.pos}.º ${esc(x.name)}${x.pid === me.id ? ' (tu)' : ''}</span><small>${esc(x.msg || '')}</small></div><span class="ch"><b>${x.score} pts</b></span></li>`).join('')}</ul></div>` : ''}
       ${shareSection(st)}
       ${emailNote(st)}
       ${me.host ? '<button class="btn red" data-act="restart">Jogar outra vez 🔁</button>' : '<p class="center muted">Obrigado por jogarem! 🎄 Boas Festas!</p>'}
@@ -746,7 +876,9 @@
     const R = st.final.ranking, mine = R.find((x) => x.pid === st.me.id);
     const site = `${location.origin}/`;
     const me = mine ? (mine.pos === 1 ? `ganhei com ${mine.score} pontos! 👑` : `fiquei em ${mine.pos}.º lugar com ${mine.score} pontos!`) : 'foi uma noite épica!';
-    return { site, text: `🎄 Joguei «Diz lá a verdade!» e ${me} 🏆 Vencedor: ${R[0].name}. Será que os teus amigos te conhecem mesmo? 😏 Experimenta: ${site}` };
+    const P = podioItens(st), eu = minhaLinha(st);
+    const me2 = st.final.teams ? (eu ? (eu.pos === 1 ? 'a minha equipa ganhou! 👑' : `a minha equipa ficou em ${eu.pos}.º lugar!`) : 'foi uma noite épica!') : me;
+    return { site, text: `🎄 Joguei «Diz lá a verdade!» e ${me2} 🏆 ${st.final.teams ? 'Equipa vencedora' : 'Vencedor'}: ${P[0].name}. Será que os teus amigos te conhecem mesmo? 😏 Experimenta: ${site}` };
   }
   function prepareShare(st) {
     const key = `${code}|${st.final.ranking.map((x) => `${x.pid}:${x.score}`).join(',')}|${st.me.id}`;
@@ -762,19 +894,31 @@
     if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h);
     g.fill();
   }
+  // a foto da sala por trás das imagens de partilha (com um véu escuro para o texto se ler)
+  async function fundoFoto(g, W, H, st) {
+    const u = fotoUrl(st); if (!u) return false;
+    try {
+      const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = u; });
+      const k = Math.max(W / img.width, H / img.height), w = img.width * k, h = img.height * k;
+      g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+      const v = g.createLinearGradient(0, 0, 0, H); v.addColorStop(0, 'rgba(6,35,26,.55)'); v.addColorStop(0.5, 'rgba(6,35,26,.72)'); v.addColorStop(1, 'rgba(6,35,26,.9)');
+      g.fillStyle = v; g.fillRect(0, 0, W, H); return true;
+    } catch (e) { return false; }
+  }
   async function drawShare(st) {
     try { await Promise.all([document.fonts.load('80px "Lilita One"'), document.fonts.load('900 40px Nunito')]); } catch (e) {}
     const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d'), T = '"Lilita One", "Arial Black", sans-serif', F = 'Nunito, Arial, sans-serif';
-    const R = st.final.ranking, mine = R.find((x) => x.pid === st.me.id);
+    const R = podioItens(st), eu = minhaLinha(st);
     const bg = g.createRadialGradient(W / 2, 0, 50, W / 2, 300, 1300);
-    bg.addColorStop(0, '#1f7a52'); bg.addColorStop(0.55, '#0d3b2c'); bg.addColorStop(1, '#06231a');
+    bg.addColorStop(0, corVar('--pine-2')); bg.addColorStop(0.55, corVar('--pine')); bg.addColorStop(1, corVar('--pine-3'));
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    await fundoFoto(g, W, H, st);
     g.fillStyle = 'rgba(255,255,255,.5)';
     for (let i = 0; i < 140; i++) { g.beginPath(); g.arc((i * 211) % W, (i * 137) % H, 2 + (i % 4), 0, 7); g.fill(); }
     const txt = (s, x, y, font, color, shadow) => { g.font = font; g.textAlign = 'center'; if (shadow) { g.fillStyle = shadow; g.fillText(s, x, y + 7); } g.fillStyle = color; g.fillText(s, x, y); };
     const fit = (s, max, size, fam) => { let z = size; g.font = `${z}px ${fam}`; while (g.measureText(s).width > max && z > 20) { z -= 2; g.font = `${z}px ${fam}`; } return `${z}px ${fam}`; };
-    g.save(); g.translate(W / 2, 170); g.rotate(-0.04); txt('DIZ LÁ A VERDADE!', 0, 0, `112px ${T}`, '#f6c445', '#7d1420'); g.restore();
+    g.save(); g.translate(W / 2, 170); g.rotate(-0.04); txt('DIZ LÁ A VERDADE!', 0, 0, `112px ${T}`, corVar('--gold'), corVar('--red-2')); g.restore();
     txt('Será que me conheces? 🤔😂', W / 2, 260, `900 46px ${F}`, '#fff7e8');
     const base = 900;
     const cols = [{ i: 1, x: 220, h: 230, col: '#dfe6ee', m: '🥈' }, { i: 0, x: 540, h: 330, col: '#f6c445', m: '🥇' }, { i: 2, x: 860, h: 170, col: '#e9a46a', m: '🥉' }];
@@ -785,16 +929,15 @@
       txt(String(r.pos), p.x, top + 110, `96px ${T}`, '#2b1a12');
       txt(p.m, p.x, top - 150, `80px ${F}`, '#fff');
       txt(r.name, p.x, top - 75, fit(r.name, 290, 50, T), '#fff7e8', 'rgba(0,0,0,.35)');
-      txt(`${r.score} pts`, p.x, top - 25, `900 36px ${F}`, '#f6c445');
+      txt(`${r.score} pts`, p.x, top - 25, `900 36px ${F}`, corVar('--gold'));
     }
     g.fillStyle = '#fff7e8'; g.fillRect(60, base, W - 120, 10);
-    if (mine) {
-      g.fillStyle = mine.pos === 1 ? '#f6c445' : '#b3202e'; rrect(g, 90, 960, W - 180, 130, 30);
-      const line = mine.pos === 1 ? `${mine.name}: venci! 👑` : `${mine.name}: ${mine.pos}.º lugar, ${mine.score} pts 🎉`;
-      txt(line, W / 2, 1045, fit(line, W - 240, 56, T), mine.pos === 1 ? '#2b1a12' : '#fff');
+    if (eu) {
+      g.fillStyle = eu.pos === 1 ? corVar('--gold') : corVar('--red'); rrect(g, 90, 960, W - 180, 130, 30);
+      txt(eu.txt, W / 2, 1045, fit(eu.txt, W - 240, 56, T), eu.pos === 1 ? '#2b1a12' : '#fff');
     }
     txt('Joga também com os teus amigos! 🎄', W / 2, 1180, `900 44px ${F}`, '#fff7e8');
-    txt(location.host, W / 2, 1245, `900 38px ${F}`, '#f6c445');
+    txt(location.host, W / 2, 1245, `900 38px ${F}`, corVar('--gold'));
     txt(`Um jogo criado por ${AUTORA}`, W / 2, 1315, `600 26px ${F}`, 'rgba(255,247,232,.7)');
     return new Promise((ok, ko) => c.toBlob((b) => (b ? ok(b) : ko(new Error('imagem'))), 'image/png'));
   }
@@ -805,15 +948,16 @@
     const W = 1080, H = 1920, c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d'), T = '"Lilita One", "Arial Black", sans-serif', F = 'Nunito, Arial, sans-serif';
     const bg = g.createRadialGradient(W / 2, 0, 50, W / 2, 500, 1900);
-    bg.addColorStop(0, '#1f7a52'); bg.addColorStop(0.55, '#0d3b2c'); bg.addColorStop(1, '#06231a');
+    bg.addColorStop(0, corVar('--pine-2')); bg.addColorStop(0.55, corVar('--pine')); bg.addColorStop(1, corVar('--pine-3'));
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    if (kind !== 'convite') await fundoFoto(g, W, H, st);
     g.fillStyle = 'rgba(255,255,255,.5)';
     for (let i = 0; i < 200; i++) { g.beginPath(); g.arc((i * 211) % W, (i * 157) % H, 2 + (i % 4), 0, 7); g.fill(); }
     const txt = (s, x, y, font, color, shadow) => { g.font = font; g.textAlign = 'center'; if (shadow) { g.fillStyle = shadow; g.fillText(s, x, y + 8); } g.fillStyle = color; g.fillText(s, x, y); };
     const fit = (s, max, size, fam) => { let z = size; g.font = `${z}px ${fam}`; while (g.measureText(s).width > max && z > 20) { z -= 2; g.font = `${z}px ${fam}`; } return `${z}px ${fam}`; };
     // título
     g.save(); g.translate(W / 2, 330); g.rotate(-0.04);
-    txt('DIZ LÁ A', 0, -110, `140px ${T}`, '#f6c445', '#7d1420'); txt('VERDADE!', 0, 40, `150px ${T}`, '#f6c445', '#7d1420'); g.restore();
+    txt('DIZ LÁ A', 0, -110, `140px ${T}`, corVar('--gold'), corVar('--red-2')); txt('VERDADE!', 0, 40, `150px ${T}`, corVar('--gold'), corVar('--red-2')); g.restore();
     txt('Será que me conheces? 🤔😂', W / 2, 480, `900 54px ${F}`, '#fff7e8');
     if (kind === 'convite') {
       // balão com «?!»
@@ -824,9 +968,9 @@
       txt('Código da sala', W / 2, 1360, `900 46px ${F}`, 'rgba(255,247,232,.8)');
       g.fillStyle = '#f6c445'; rrect(g, 220, 1395, 640, 170, 40);
       txt(code, W / 2, 1520, `130px ${T}`, '#2b1a12');
-      txt(location.host, W / 2, 1680, `900 52px ${F}`, '#f6c445');
+      txt(location.host, W / 2, 1680, `900 52px ${F}`, corVar('--gold'));
     } else {
-      const R = st.final.ranking, mine = R.find((x) => x.pid === st.me.id);
+      const R = podioItens(st), eu = minhaLinha(st);
       const base = 1300;
       const cols = [{ i: 1, x: 220, h: 300, col: '#dfe6ee', m: '🥈' }, { i: 0, x: 540, h: 420, col: '#f6c445', m: '🥇' }, { i: 2, x: 860, h: 220, col: '#e9a46a', m: '🥉' }];
       for (const p of cols) {
@@ -836,16 +980,15 @@
         txt(String(r.pos), p.x, top + 130, `110px ${T}`, '#2b1a12');
         txt(p.m, p.x, top - 170, `90px ${F}`, '#fff');
         txt(r.name, p.x, top - 85, fit(r.name, 290, 56, T), '#fff7e8', 'rgba(0,0,0,.35)');
-        txt(`${r.score} pts`, p.x, top - 30, `900 40px ${F}`, '#f6c445');
+        txt(`${r.score} pts`, p.x, top - 30, `900 40px ${F}`, corVar('--gold'));
       }
       g.fillStyle = '#fff7e8'; g.fillRect(60, base, W - 120, 12);
-      if (mine) {
-        g.fillStyle = mine.pos === 1 ? '#f6c445' : '#b3202e'; rrect(g, 90, 1380, W - 180, 160, 36);
-        const line = mine.pos === 1 ? `${mine.name}: venci! 👑` : `${mine.name}: ${mine.pos}.º lugar, ${mine.score} pts 🎉`;
-        txt(line, W / 2, 1485, fit(line, W - 240, 66, T), mine.pos === 1 ? '#2b1a12' : '#fff');
+      if (eu) {
+        g.fillStyle = eu.pos === 1 ? corVar('--gold') : corVar('--red'); rrect(g, 90, 1380, W - 180, 160, 36);
+        txt(eu.txt, W / 2, 1485, fit(eu.txt, W - 240, 66, T), eu.pos === 1 ? '#2b1a12' : '#fff');
       }
       txt('Joga também com os teus amigos! 🎄', W / 2, 1650, `900 52px ${F}`, '#fff7e8');
-      txt(location.host, W / 2, 1730, `900 46px ${F}`, '#f6c445');
+      txt(location.host, W / 2, 1730, `900 46px ${F}`, corVar('--gold'));
     }
     txt('#DizLaAVerdade', W / 2, 1810, `900 40px ${F}`, 'rgba(255,247,232,.85)');
     txt(`Um jogo criado por ${AUTORA}`, W / 2, 1880, `600 28px ${F}`, 'rgba(255,247,232,.65)');
@@ -863,6 +1006,7 @@
     drawStory('resultado', st).then((b) => { if (S.story.key === key) S.story.blob = b; }).catch(() => {});
   }
   function shareInsta(kind) {
+    track('instagram', { tipo: kind });
     const st = S.state;
     const blob = kind === 'convite' ? S.invite && S.invite.blob : S.story && S.story.blob;
     if (!blob) { toast('A imagem ainda está a ser preparada… tenta daqui a um segundo 🎨'); return; }
@@ -886,6 +1030,7 @@
   }
 
   async function doShare(kind) {
+    track('partilhar', { onde: kind });
     const st = S.state, { text, site } = shareText(st);
     const open = (u) => window.open(u, '_blank', 'noopener');
     if (kind === 'wa') return open(`https://wa.me/?text=${encodeURIComponent(text)}`);
@@ -936,19 +1081,51 @@
     }
   }
 
+  // ---------- temas de cores (escolhidos por quem cria a sala; valem para todos os telemóveis)
+  const TEMAS_CORES = {
+    natal: { nome: 'Natal clássico', c: { fundo: '#0d3b2c', vez: '#0f5a3c', adiv: '#9b1a27', red: '#b3202e', gold: '#f6c445', cream: '#fff7e8', ink: '#2b1a12', ok: '#1f9d55' } },
+    inverno: { nome: 'Inverno azul', c: { fundo: '#0e2a47', vez: '#12665c', adiv: '#8e2c48', red: '#c2185b', gold: '#ffd166', cream: '#f4f8ff', ink: '#14213d', ok: '#1f9d75' } },
+    bombom: { nome: 'Bombom', c: { fundo: '#3b1f4a', vez: '#1b6f5f', adiv: '#b23a12', red: '#d6246e', gold: '#fbbf24', cream: '#fff8f0', ink: '#2a1533', ok: '#219e6b' } },
+    chocolate: { nome: 'Chocolate e caramelo', c: { fundo: '#3e2417', vez: '#2f6d3a', adiv: '#9a1c1f', red: '#a8321f', gold: '#e9b44c', cream: '#fbf3e4', ink: '#2b1a12', ok: '#2e9a52' } },
+    champanhe: { nome: 'Champanhe', ano: true, c: { fundo: '#141218', vez: '#17594b', adiv: '#6d1a3a', red: '#8e1d40', gold: '#e9c46a', cream: '#fbf6ea', ink: '#1d1712', ok: '#2a9d6f' } },
+    meianoite: { nome: 'Meia-noite', ano: true, c: { fundo: '#0c1a3d', vez: '#12606a', adiv: '#5b2370', red: '#b4306a', gold: '#f4d06f', cream: '#f5f6fb', ink: '#141a33', ok: '#23a07a' } },
+    fogo: { nome: 'Fogo de artifício', ano: true, c: { fundo: '#1c0f30', vez: '#0f6a5c', adiv: '#8c1d4f', red: '#d63c74', gold: '#ffd166', cream: '#fff8f2', ink: '#24112e', ok: '#26a06f' } },
+  };
+  const hex2rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const mixCor = (h, alvo, t) => { const a = hex2rgb(h), b = hex2rgb(alvo); return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+  let temaAtual = null;
+  function aplicarCores(id) {
+    const t = TEMAS_CORES[id] || TEMAS_CORES.natal; if (temaAtual === id) return; temaAtual = id;
+    const c = t.c, v = {
+      '--pine': c.fundo, '--pine-2': mixCor(c.fundo, '#ffffff', 0.12), '--pine-3': mixCor(c.fundo, '#000000', 0.45),
+      '--vez-1': mixCor(c.vez, '#ffffff', 0.18), '--vez-2': c.vez, '--vez-3': mixCor(c.vez, '#000000', 0.45),
+      '--adiv-1': mixCor(c.adiv, '#ffffff', 0.2), '--adiv-2': c.adiv, '--adiv-3': mixCor(c.adiv, '#000000', 0.5),
+      '--red': c.red, '--red-2': mixCor(c.red, '#000000', 0.32), '--ko': mixCor(c.red, '#ffffff', 0.12),
+      '--gold': c.gold, '--gold-2': mixCor(c.gold, '#000000', 0.12), '--cream': c.cream, '--ink': c.ink, '--muted': mixCor(c.ink, c.cream, 0.42), '--ok': c.ok,
+    };
+    for (const k in v) document.documentElement.style.setProperty(k, v[k]);
+    document.documentElement.classList.toggle('tema-ano', !!t.ano);
+    const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = c.fundo;
+  }
+  const temaDe = () => (S.step === 'setup' ? S.setup.cores : S.state && code ? S.state.cores : code ? S.coresSala : null) || 'natal';
+  const ehAno = () => !!(TEMAS_CORES[temaDe()] || {}).ano;
+  const corVar = (k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+  const coresBotoes = (sel, act) => `<div class="temascores">${Object.entries(TEMAS_CORES).map(([id, t]) => `<button class="tcor ${sel === id ? 'on' : ''}" data-act="${act}" data-v="${id}"><i>${['fundo', 'red', 'gold', 'cream'].map((k) => `<b style="background:${t.c[k]}"></b>`).join('')}</i>${t.ano ? '🥂 ' : ''}${esc(t.nome)}</button>`).join('')}</div>`;
+
   function render(force) {
+    aplicarCores(temaDe());
     const html = build();
     const st = S.state, r = st && st.round;
-    document.body.className = (S.step === 'game' && st && st.me && r && ['question', 'reveal'].includes(st.phase)) ? (r.isFocus ? 'role-focus' : 'role-guess') : '';
+    document.body.className = (S.step === 'game' && st && st.me && r && ['question', 'reveal'].includes(st.phase)) ? (r.isFocus ? 'role-focus' : 'role-guess') : '';   // (o tema de cores fica no <html>)
     if (!force && html === S.lastHtml) return tick();
     // preservar o que está a ser escrito
-    const vals = {}; document.querySelectorAll('input[id]').forEach((i) => { vals[i.id] = i.value; });
+    const vals = {}; document.querySelectorAll('input[id]:not([type=file])').forEach((i) => { vals[i.id] = i.value; });
     const act0 = document.activeElement && document.activeElement.id;
     const scroll = window.scrollY;
     const same = S.lastScreen === screenKey();
     app.classList.toggle('still', same);
     app.innerHTML = html; S.lastHtml = html;
-    Object.entries(vals).forEach(([id, v]) => { const i = document.getElementById(id); if (i) i.value = v; });
+    Object.entries(vals).forEach(([id, v]) => { const i = document.getElementById(id); if (i && i.type !== 'file') i.value = v; });
     if (act0) { const i = document.getElementById(act0); if (i) { i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) {} } }
     if (same) window.scrollTo(0, scroll); else window.scrollTo(0, 0);
     S.lastScreen = screenKey();
@@ -965,6 +1142,9 @@
     });
     document.querySelectorAll('[data-deadline-secs]').forEach((el) => { el.textContent = `${Math.max(0, Math.ceil((+el.dataset.deadlineSecs - t) / 1000))} s`; });
     document.querySelectorAll('[data-winner]').forEach((el) => { el.textContent = Math.max(0, Math.ceil((+el.dataset.winner - t) / 1000)); });
+    let abrir = false;
+    document.querySelectorAll('[data-desbloqueio]').forEach((el) => { const left = +el.dataset.desbloqueio - t; if (left <= 0) abrir = true; else el.textContent = Math.ceil(left / 1000); });
+    if (abrir) render(true);   // fim da pausa: mostra as respostas
   }
   setInterval(() => { if (S.step === 'game' && S.state && (S.state.phase === 'intro' || S.state.phase === 'reveal')) render(); else tick(); }, 250);
 
@@ -977,6 +1157,7 @@
     try {
       const j = await api(`${code}/entrar`, { name, hostKey: S.hostKey });
       S.pid = j.pid; LS.set(`dlv:${code}:pid`, j.pid);
+      track('entrou-no-jogo', { quemCriou: !!S.hostKey });
       if (j.name !== name) toast(`Já havia um ${name} — ficas «${j.name}» 😉`);
       connect();
     } catch (e) { toast(e.message); }
@@ -1007,8 +1188,26 @@
       case 'go-setup': S.step = 'setup'; return render();
       case 'back-home': S.step = 'home'; return render();
       case 'set-mode': S.setup.mode = b.dataset.v; return render();
+      case 'set-pessoais': S.setup.pessoais = b.dataset.v === '1'; return render();
+      case 'set-distancia': S.setup.distancia = b.dataset.v === '1'; return render();
+      case 'painel': S.painel = !S.painel; return render(true);
+      case 'saltar': if (!confirm('Saltar esta pergunta? Ninguém ganha pontos.')) return; S.painel = false; return act('saltar');
+      case 'retirar': if (!confirm(`Retirar ${b.dataset.nome} do jogo?`)) return; return act('retirar', { target: b.dataset.id });
+      case 'reagir': if (!S.reagiu) { S.reagiu = true; track('reagiu'); } if (navigator.vibrate) navigator.vibrate(15); return act('reacao', { e: b.dataset.e });
+      case 'foto-tirar': S.setup.foto = null; return render(true);
+      case 'foto-sala-tirar': enviarFoto(null).catch((err) => toast(err.message)); return;
+      case 'pessoal-ok': case 'pessoal-saltar': {
+        const inp = $('#pessoal-txt'), texto = inp ? inp.value.trim() : '';
+        if (a === 'pessoal-ok' && !texto) return toast('Escreve uma resposta curta (ou carrega em «Saltar») ✍️');
+        if (inp) inp.value = '';
+        return act('pessoal', { qid: b.dataset.qid, texto, saltar: a === 'pessoal-saltar' });
+      }
+      case 'pessoal-retirar': return act('pessoal-retirar', { id: b.dataset.id });
       case 'set-teams': S.setup.nTeams = +b.dataset.v; return render();
-      case 'set-target': S.setup.target = +b.dataset.v; return render();
+      case 'set-duracao': S.setup.duracao = b.dataset.v; return render();
+      case 'set-cores': S.setup.cores = b.dataset.v; return render(true);
+      case 'cores': return act('cores', { v: b.dataset.v });
+      case 'duracao': return act('duracao', { v: b.dataset.v });
       case 'toggle-tema': {
         const v = b.dataset.v, l = S.setup.temas;
         S.setup.temas = l.includes(v) ? l.filter((x) => x !== v) : [...l, v];
@@ -1021,9 +1220,12 @@
           if (!S.setup.temas.length) return toast('Escolhe pelo menos um tema 🎯');
           S.setup.email = ($('#hemail').value || '').trim();
           if (S.setup.email) LS.set('dlv:email', S.setup.email);
-          const j = await api('criar', S.setup);
+          const { foto, ...dados } = S.setup;
+          const j = await api('criar', dados);
+          track('sala-criada', { modo: dados.mode, temas: dados.temas.length, distancia: !!dados.distancia, pessoais: !!dados.pessoais, cores: dados.cores, duracao: dados.duracao, foto: !!foto });
           code = j.code; S.hostKey = j.hostKey; S.pid = null;
           LS.set(`dlv:${code}:host`, j.hostKey);
+          if (foto) enviarFoto(foto).catch(() => toast('Não foi possível enviar a foto 📷'));
           history.replaceState(null, '', `${RAIZ}?sala=${code}`);
           S.step = 'welcome'; connect(); render();
         } catch (err) { toast(err.message); }
@@ -1053,8 +1255,7 @@
         const r = st.round, i = +b.dataset.i;
         if (r.myChoice !== null) return;
         const txt = r.options[i];
-        if (r.q.falar) Snd.santa(splitOpt(txt)[0]);
-        else { const ns = natalSound(txt); Snd.play(ns || 'pop'); }
+        { const ns = natalSound(txt); Snd.play(ns || 'pop'); }   // só as respostas com «Pai Natal» têm som especial
         r.myChoice = i; render();          // resposta imediata no ecrã
         return act('answer', { choice: i });
       }
@@ -1069,7 +1270,12 @@
         Snd.play('vencedor');
         return act('prize', { text: v });
       }
-      case 'palmas': clapSound.t = Date.now(); Snd.play('palmasCurta'); if (navigator.vibrate) navigator.vibrate(30); return act('palmas');
+      case 'palmas': {
+        if (st.me && st.me.palmas <= 0) return toast('Já deste as tuas 20 palmas todas! 🙌');
+        clapSound.t = Date.now(); Snd.play('palmasCurta'); if (navigator.vibrate) navigator.vibrate(30);
+        if (st.me) { st.me.palmas--; render(); }   // o contador desce logo no ecrã
+        return act('palmas');
+      }
       case 'done': return act('done');
       case 'pass':
         if (!confirm('Queres mesmo passar esta pergunta? Na próxima ronda não ganhas pontos (nem votos, nem palmas).')) return;
@@ -1090,11 +1296,22 @@
       default: return;
     }
   });
+  // escolher a foto da sala (no «Novo jogo» ou nas inscrições)
+  app.addEventListener('change', async (e) => {
+    const inp = e.target; if (!inp.dataset || !inp.dataset.foto || !inp.files || !inp.files[0]) return;
+    try {
+      const foto = await reduzirFoto(inp.files[0]);
+      if (inp.dataset.foto === 'setup') { S.setup.foto = foto; render(true); }
+      else { toast('A enviar a foto… 📷'); await enviarFoto(foto); }
+    } catch (err) { console.error('foto', err); toast('Não foi possível usar esta foto 📷'); }
+    inp.value = '';
+  });
   app.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     if (e.target.id === 'pname') doJoin();
     if (e.target.id === 'prize') $('[data-act="prize"]').click();
     if (e.target.id === 'joincode') $('[data-act="join-code"]').click();
+    if (e.target.id === 'pessoal-txt') $('[data-act="pessoal-ok"]').click();
   });
   // ao voltar ao separador, garantir a ligação
   // sinal de vida de 4 em 4 minutos: alguns alojamentos gratuitos (ex.: Render) adormecem ao fim de 15 min sem pedidos
@@ -1117,4 +1334,6 @@
   document.addEventListener('pointerdown', firstTouch);
 
   render(true);
+  // quem chega por um link já vê as cores da sala no ecrã inicial
+  if (code) api(`${code}/existe`, null, 'GET').then((j) => { if (j && j.cores && !S.state) { S.coresSala = j.cores; render(true); } }).catch(() => {});
 })();

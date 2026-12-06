@@ -182,6 +182,7 @@ module.exports = [
         'O/a dos lanches — Distribuo sandes e bolachas.',
         'O/a que pergunta «falta muito?» — Desde os cinco anos.',
         'O/a navegador/a — Com mapa, GPS e opiniões.',
+        'O/a que enjoa — Janela aberta, olhos fechados e ninguém fala comigo.',
       ]),
       E(2, 'O que levas para casa depois de um almoço em casa dos pais?', [
         'Tupperwares — Comida para a semana inteira.',
@@ -231,7 +232,7 @@ module.exports = [
       E(2, 'Quanto tempo demoras a responder a uma mensagem de um/a amigo/a?', [
         'Segundos — Estou sempre com o telemóvel na mão.',
         'Uma hora — Tenho uma vida, mas respondo.',
-        'Uma semana — E começo com «desculpa, só agora vi».',
+        'Sete dias depois — E começo com «desculpa, só agora vi».',
         'Respondo na minha cabeça — E acho que já respondi.',
         'Depende — Se for para combinar comida, respondo logo.',
         'Prefiro telefonar — Resolvo tudo em dois minutos.',

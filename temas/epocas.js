@@ -446,14 +446,7 @@ module.exports = [
         'Pão de ló — Fofinho/a e sempre a desaparecer depressa.',
         'Coelhinho de chocolate — Começam a comer-me pelas orelhas.',
       ]),
-      E(2, 'Numa caça aos ovos, que tipo de caçador/a és?', [
-        'Competitivo/a — Afasto as crianças com elegância.',
-        'Estratégico/a — Já sei onde estão os ovos antes de começar.',
-        'Distraído/a — Encontro tudo menos ovos.',
-        'O/a que esconde — E depois não se lembra de onde os pôs.',
-        'O/a que come pelo caminho — Volto com o cesto vazio e a cara cheia de chocolate.',
-        'Árbitro/a — Não procuro, mas decido quem ganhou.',
-      ]),
+      null,   // pergunta 245 retirada (caça aos ovos) — o lugar fica vazio para não mudar os números das outras
       E(2, 'O que fazes no fim de semana da Páscoa?', [
         'Visito a família toda — Três almoços em dois dias.',
         'Vou para fora — Toda a gente tem a mesma ideia e ficamos no trânsito.',

@@ -227,7 +227,8 @@ const P = [
     'Ser sempre feliz! — De preferência rico/a, de férias e com tudo pago!',
     'Ter sempre razão! — Não é culpa minha que os outros insistam em estar errados.',
     'Ter sempre razão! — A felicidade passa, mas o «eu bem te disse!» é eterno.',
-    'As duas coisas! — Quero ter razão e ser feliz a esfregar isso na cara dos outros!',
+    'Quero tudo! — Ter razão e ser feliz, de preferência a esfregar isso na cara dos outros!',
+    'Prefiro dormir! — Desde que me deixem fazer a sesta, os outros que tenham razão e sejam felizes à vontade.',
     'Ser sempre feliz! — Até porque ter razão não serve de nada quando ninguém nos dá ouvidos.',
   ]},
   { id: 16, cat: 1, tipo: 'escolha', texto: 'Se tivesses um lema de vida, qual seria?', opcoes: [
@@ -569,7 +570,7 @@ const P = [
     'Passado! — Para voltar a provar o almoço de domingo em casa dos avós.',
     'Nenhum! — Já me custa chegar a horas ao presente.',
   ]},
-  { id: 88, cat: 5, tipo: 'escolha', falar: true, texto: 'Se tivesses um restaurante, que nome lhe davas?', opcoes: [
+  { id: 88, cat: 5, tipo: 'escolha', texto: 'Se tivesses um restaurante, que nome lhe davas?', opcoes: [
     'Já Ali — O restaurante mais fácil de encontrar do país. Fica sempre a «dois minutinhos».',
     'A Dieta Começa Segunda — Lotação esgotada todos os dias, menos às segundas-feiras.',
     'Só Mais Um Bocadinho — O prato vem sempre com dose dupla.',
@@ -969,8 +970,45 @@ for (const f of FICHEIROS_TEMAS) {
     const { perguntas, id, ...info } = t;
     const mistura = TEMAS.mistura; delete TEMAS.mistura;   // «Mistura» fica sempre em último
     TEMAS[id] = info; TEMAS.mistura = mistura;
-    for (const q of perguntas) P.push({ id: proximoId++, tema: id, ...q });
+    for (const q of perguntas) { if (!q) { proximoId++; continue; } P.push({ id: proximoId++, tema: id, ...q }); }
   }
+}
+
+
+// ------------------------------------------------------------------ 4 respostas por pergunta
+// Cada pergunta de escolha múltipla mostra exatamente 4 respostas (A, B, C, D), com títulos diferentes.
+// Escolhem-se as 4 melhores das que estão escritas acima: evita títulos repetidos dentro da pergunta,
+// títulos já usados noutras perguntas, respostas genéricas («Depende!», «Nenhuma!»…) e respostas
+// que repetem o título no texto espirituoso. As restantes ficam guardadas como reserva (em «reserva»).
+// Para fixar à mão as 4 respostas de uma pergunta, ponha os índices em ESCOLHA_MANUAL (ex.: 9: [0, 1, 6, 9]).
+const ESCOLHA_MANUAL = {   // n.º da pergunta → títulos das 4 respostas (pela ordem em que estão escritas)
+  93: ['Sozinho em Casa', 'Velocidade Furiosa', 'A Bela e o Monstro', 'À Procura do Tempo Perdido'],
+  248: ['Uma', 'Três', 'O folar inteiro', 'Depende do folar'],
+  265: ['Cinquenta', 'Muitas', 'Desisto', 'Depende da luz'],
+  349: ['O/a que dorme', 'O/a DJ', 'O/a que trava com o pé', 'O/a navegador/a'],
+  469: ['O/a condutor/a', 'O/a dos lanches', 'O/a que pergunta «falta muito?»', 'O/a que enjoa'],
+  483: ['Segundos', 'Sete dias depois', 'Respondo na minha cabeça', 'Prefiro telefonar'],
+};
+const tituloDe = (o) => { const i = o.indexOf(' — '); return (i < 0 ? o : o.slice(0, i)).trim(); };
+const chave = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+const GENERICOS = /^(depende|nenhuma|nenhum|nada|os dois|as duas|as duas coisas|ambos|todas|todos|as quatro|os quatro|os tres|as tres|um bocadinho dos dois|depende do dia|nenhum destes|nenhuma destas)/;
+const usados = new Map();   // título → n.º da pergunta onde já aparece
+for (const q of P) {
+  if (q.tipo !== 'escolha') continue;
+  const unicos = [];
+  q.opcoes.forEach((o, i) => { const k = chave(tituloDe(o)); if (k && !unicos.some((u) => u.k === k)) unicos.push({ o, i, k }); });
+  let escolhidas;
+  if (ESCOLHA_MANUAL[q.id]) escolhidas = ESCOLHA_MANUAL[q.id].map((t) => unicos.find((u) => u.k === chave(t)) || (() => { throw new Error(`Pergunta ${q.id}: resposta «${t}» não encontrada`); })()).sort((a, b) => a.i - b.i);
+  else {
+    const custo = (u) => {
+      const tit = tituloDe(u.o), resto = u.o.slice(tit.length).toLowerCase(), kt = chave(tit);
+      return (GENERICOS.test(u.k) ? 10 : 0) + (usados.has(u.k) ? 6 : 0) + (kt.length > 3 && chave(resto).includes(kt) ? 4 : 0) + u.i * 0.01;
+    };
+    escolhidas = unicos.slice().sort((a, b) => custo(a) - custo(b)).slice(0, 4).sort((a, b) => a.i - b.i);
+  }
+  for (const e of escolhidas) if (!usados.has(e.k)) usados.set(e.k, q.id);
+  q.reserva = q.opcoes.filter((o, i) => !escolhidas.some((e) => e.i === i));
+  q.opcoes = escolhidas.map((e) => e.o);
 }
 
 module.exports = { TEMAS, CATEGORIAS, PERGUNTAS: P };

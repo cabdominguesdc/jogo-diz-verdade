@@ -89,7 +89,21 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
    - **Quem tem a vez** (ecrã **verde**) responde com sinceridade.
    - **Os outros** (ecrã **vermelho**, com o nome de quem tem a vez no canto superior direito) tentam adivinhar — **podem responder logo, mesmo antes de quem tem a vez**. As respostas não se podem alterar.
    - Há **1 minuto e meio** para responder. A pergunta fecha quando todos responderem ou quando o tempo acabar. Quem perder a ligação por instantes (ecrã bloqueado, foi ao WhatsApp) continua a contar durante 45 segundos.
-   - Em «Quem é mais provável?» toda a gente vota num jogador.
+   - Em «Quem é mais provável?» toda a gente vota num jogador — e pode votar em si própria.
+   - Escolha múltipla: **4 respostas (A, B, C, D)**, sempre com títulos diferentes; a ordem muda a cada jogo.
+   - **Cada jogador tem 20 palmas para o jogo todo** (desafios e representações) e vê quantas ainda tem.
+   - **Cores**: 7 temas à escolha (Natal clássico, Inverno azul, Bombom, Chocolate e caramelo e, para a passagem de ano, Champanhe, Meia-noite, Fogo de artifício — com brilhos dourados). Valem para todos os telemóveis e para as imagens de partilha.
+   - **Duração e meta de pontos**: Curto/Médio/Longo, calculados ao começar conforme o número de jogadores N — Longo = N×N, Médio = metade, Curto = um terço; mínimo de 5 rondas (Curto ≥ 5×N, os outros na mesma proporção). Ex.: 10 jogadores → 50/75/150; 22 → 165/250/500.
+   - **Temas de passagem de ano** (Champanhe, Meia-noite, Fogo de artifício): sem o elfo e as prendas no ecrã inicial, brilhos e flocos dourados, 🥂🎆 no título. Quem entra por um link vê logo as cores da sala.
+   - **Juntos ou à distância** (ao criar a sala): à distância não entram desafios nem versões com representação; as inscrições aconselham uma videochamada.
+   - **Reações** 😂 😮 👏 ❤️ na revelação e no pódio: flutuam no ecrã de todos (enviadas em grupo, de meio em meio segundo, para não sobrecarregar o servidor).
+   - **Controlos de quem criou a sala**: ✖ ao lado de cada nome nas inscrições; botão ⚙️ no jogo com «Saltar esta pergunta» e «Retirar» jogador.
+   - **Os melhores momentos da noite**: resumo no fim (e no email) com até 5 momentos.
+   - **Foto da sala** (opcional): quem cria a sala pode pôr uma foto (mesa, sala, escritório…). Aparece nas inscrições e por trás do pódio (e nas imagens de partilha). O telemóvel reduz a foto antes de a enviar; a foto fica só na memória do servidor (nunca em disco, registos ou email) e é apagada 1 hora depois do fim do jogo.
+   - **Perguntas personalizadas** (opção ao criar a sala, ligada por omissão): nas inscrições, cada jogador responde a 3 perguntas curtas (lista em `pessoais.js`; cada sala usa 4 delas). Uma ronda a cada 3 usa essas respostas: «Qual é a resposta de…?» (as opções erradas são respostas dos colegas) ou «Quem disse isto?» (todos adivinham quem escreveu; quem escreveu ganha 1 ponto por cada pessoa enganada, até 5). Quem criou a sala pode retirar respostas, sem ver os nomes.
+   - Nas representações, ninguém é sorteado duas vezes no mesmo jogo (só repete quando toda a gente já representou).
+   - No jogo por equipas, o pódio mostra as equipas e, a seguir, a constituição de cada uma.
+   - Depois de um desafio de palmas, a pergunta seguinte só aceita respostas ao fim de **5 segundos**, para ninguém responder sem querer enquanto ainda bate palmas.
    - Nos desafios, quem tem a vez representa e os outros dão palmas 👏.
    - Na pergunta 100, quem tem a vez inventa um prémio e todos votam em quem o merece.
 6. **Revelação**: mostra apenas a resposta de quem tem a vez. **As tentativas dos outros são anónimas**: cada jogador só vê no seu telemóvel se acertou (e em que lugar), e o servidor nunca envia as respostas dos outros. Se ninguém acertar aparece **«A resposta que ninguém esperava!»**.
@@ -100,7 +114,7 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 ### Pontuação (fica secreta até ao fim)
 - Adivinhar: o 1.º a acertar ganha tantos pontos quantos os jogadores; o 2.º menos 1, o 3.º menos 2… até 1 ponto. Quem erra ganha 0.
 - «Quem é mais provável?»: 1 ponto por cada voto recebido.
-- Desafios: 2 pontos por cada pessoa que aplaude. Representações: 1 ponto por cada pessoa que aplaude. Pode-se tocar no 👏 muitas vezes: as palmas ouvem-se em todos os telemóveis e, no fim do desafio, o telemóvel de quem deu mais palmas diz «Bravo! Bravo!».
+- Desafios: 2 pontos por cada pessoa que aplaude. Representações: 1 ponto por cada pessoa que aplaude. Pode-se tocar no 👏 muitas vezes: as palmas ouvem-se em todos os telemóveis e, no fim do desafio, quem deu mais palmas recebe um «Bravo!» no ecrã.
 - Prémio da pergunta 100: +5 pontos para o mais votado.
 - **Equipas**: a app sorteia as equipas. A pontuação da equipa é a soma dos seus jogadores; as equipas com menos pessoas recebem bónus proporcional (ex.: uma equipa de 3 contra equipas de 4 recebe ×4/3).
 
@@ -162,13 +176,9 @@ Os sons são gerados no próprio telemóvel, exceto sete gravações escolhidas 
 | Toda a gente responde o mesmo | gargalhada (gravação) |
 | Resposta errada / ninguém acerta / alguém passa a pergunta | «Óóóhhh… tenta de novo!» (gravação) |
 | Resposta com «Pai Natal» | «Ho! Ho! Ho!» (gravação) |
-| Resposta com sobremesa / bolo / doces | «Mham, mham… que delícia!» |
-| Resposta com bacalhau | «Teu bacalhau é mesmo uma beleza…» |
-| Resposta com rabanadas | «Queremos rabanadas quentinhas e douradas!» |
-| Resposta com fotografias | flash da máquina fotográfica (gravação) |
-| Pergunta 88 (nome do restaurante) | o Pai Natal diz o nome escolhido, com voz grossa |
+| Outras respostas | «pop» |
 | Alguém bate palmas num desafio ou representação | palmas em todos os telemóveis |
-| Fim do desafio | aplauso; no telemóvel de quem deu mais palmas: «Bravo! Bravo!» |
+| Fim do desafio | aplauso; quem deu mais palmas recebe «Bravo!» no ecrã |
 | Contagem antes do 1.º jogador | rufar de tambores (gravação) |
 | Vencedor | som do vencedor (gravação) + «Temos um vencedor!» |
 | Pódio final | aplauso (gravação) |
@@ -183,8 +193,16 @@ A app passa a usá-los automaticamente.
 ## Editar perguntas
 
 Abra `perguntas.js` num editor de texto. Cada pergunta tem um número, uma categoria (1 a 5), um tipo e as respostas.
-Nas respostas, o texto antes de « — » aparece em destaque. Em cada jogada aparecem no máximo 6 respostas, sorteadas da lista completa. Depois de guardar, reinicie o servidor (`pm2 restart diz-la-a-verdade`).
+Nas respostas, o texto antes de « — » aparece em destaque. Cada pergunta de escolha múltipla mostra **4 respostas**: o ficheiro `perguntas.js` escolhe automaticamente as 4 melhores das que estão escritas (títulos diferentes, sem repetir respostas de outras perguntas, evitando «Depende!»/«Nenhuma!»); as restantes ficam como reserva. Para fixar à mão as 4 respostas de uma pergunta, use `ESCOLHA_MANUAL` em `perguntas.js`. A pergunta 245 (caça aos ovos) foi retirada sem mudar a numeração das outras.
 
 ## Ajustes rápidos (no início de `server.js`)
 
 `tempo` de resposta por tipo de pergunta (90 s), `toleranciaSeg` (45), `vencedorSeg` (15), `pontosPalma`, `bonusPremio`, `maxJogadores` (30).
+
+## 📊 Estatísticas com o Umami (opcional)
+
+1. No Umami (cloud.umami.is ou o seu servidor), **Settings → Websites → Add website**: nome «Diz lá a verdade!», domínio `jogo-diz-verdade.onrender.com`. Copie o **Website ID** (formato `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
+2. No Render, **Environment → Add Environment Variable**: `UMAMI_ID` = o Website ID. Se usar um servidor Umami próprio, acrescente também `UMAMI_SRC` = endereço do `script.js` (ex.: `https://estatisticas.exemplo.pt/script.js`).
+3. Guarde (o Render volta a publicar sozinho). Sem `UMAMI_ID`, o jogo não carrega nada do Umami.
+
+O que fica registado: visitas e, em **Events**, `sala-criada` (modo, nº de temas, à distância, perguntas personalizadas, cores, duração, se tem foto), `entrou-no-jogo`, `jogo-comecou` (nº de jogadores, modo, meta), `jogo-terminou` (nº de jogadores, motivo), `partilhar` (WhatsApp, Facebook, X, imagem, guardar), `instagram` e `reagiu`. **Nunca** se enviam nomes, respostas, fotos, emails nem o código da sala (o endereço é enviado sem `?sala=`).

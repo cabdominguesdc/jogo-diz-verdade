@@ -12,6 +12,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { TEMAS, CATEGORIAS, PERGUNTAS } = require('./perguntas');
+const PESSOAIS = require('./pessoais');
+const REACOES = ['😂', '😮', '👏', '❤️'];
+const CORES_IDS = ['natal', 'inverno', 'bombom', 'chocolate', 'champanhe', 'meianoite', 'fogo'];
 const { registarJogo, AUTORA } = require('./registo');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -23,7 +26,13 @@ const CFG = {
   maxJogadores: 30,
   minJogadores: 2,          // recomendado: 3 a 12
   // inscrições sem limite de tempo: o jogo começa quando quem criou a sala carregar em «Começar o jogo!»
-  maxOpcoes: 6,             // respostas visíveis por pergunta
+  maxOpcoes: 4,             // respostas por pergunta (A, B, C, D)
+  pessoaisPorJogador: 3,    // perguntas personalizadas: quantas cada jogador responde nas inscrições
+  pessoaisLetras: 30,       // tamanho máximo de cada resposta
+  pessoaisCada: 3,          // uma ronda personalizada a cada 3 rondas (se houver respostas)
+  pontosEnganarMax: 5,      // «Quem disse isto?»: quem escreveu ganha 1 ponto por cada pessoa que não o descobriu (máx. 5)
+  palmasPorJogador: 20,     // cada jogador tem 20 palmas para o jogo todo (desafios e representações)
+  pausaDepoisPalmasSeg: 5,  // depois de um desafio de palmas, a pergunta seguinte só aceita respostas ao fim de 5 s
   tempo: { escolha: 90, simnao: 90, votacao: 90, premio: 90, desafio: 90 },   // 1 min e meio para responder
   vencedorSeg: 15,          // ecrã «Temos um vencedor!»
   pontosPalma: 2,           // cada 👏 num desafio
@@ -65,7 +74,7 @@ function guardarSalas() {
   try {
     const dados = JSON.stringify({ guardadoEm: Date.now(), salas: [...rooms.values()] }, function (k, v) {
       // o email de quem criou a sala só fica guardado até o jogo terminar (já foi enviado)
-      if (k === 'clients' || (k === 'email' && this.phase === 'final')) return undefined;
+      if (k === 'clients' || k === 'foto' || k === 'reacoes' || (k === 'email' && this.phase === 'final')) return undefined;   // a foto nunca vai para o disco
       return v instanceof Map ? { __map: [...v] } : v instanceof Set ? { __set: [...v] } : v;
     });
     fs.mkdirSync(path.dirname(FICH_SALAS), { recursive: true });
@@ -79,7 +88,7 @@ function carregarSalas() {
     const parado = Date.now() - d.guardadoEm;   // os relógios do jogo «congelam» enquanto o servidor esteve parado
     for (const room of d.salas) {
       for (const k of ['lobbyDeadline', 'introStart', 'introEnd', 'winnerUntil', 'lastActivity']) if (room[k]) room[k] += parado;
-      if (room.round) for (const k of ['deadline', 'startedAt', 'revealAt']) if (room.round[k]) room.round[k] += parado;
+      if (room.round) for (const k of ['deadline', 'startedAt', 'revealAt', 'bloqueioAte']) if (room.round[k]) room.round[k] += parado;
       for (const p of room.players) p.lastSeen = Date.now();
       room.clients = new Map();
       if (!room.temas) room.temas = limparTemas(null, room.tema);   // salas de versões anteriores
@@ -130,18 +139,36 @@ function resumoTemas(room) {
   return { id: 'varios', nome: l.map((id) => TEMAS[id].nome).join(' + '), emoji: l.map((id) => TEMAS[id].emoji).join(''), lista: l, total };
 }
 
-function createRoom({ mode, nTeams, target, email, tema, temas }) {
+// Pontos para vencer, conforme o número de jogadores (N):
+//   Longo = N × pontos máximos por pergunta (= N) · Médio = metade · Curto = um terço
+//   Para haver pelo menos 5 rondas, o Curto nunca fica abaixo de 5 × N (e os outros mantêm a proporção).
+const r5 = (x) => Math.ceil(x / 5) * 5;
+function metas(n) {
+  n = Math.max(2, n);
+  const curto = r5(Math.max(n * n / 3, 5 * n)), medio = r5(Math.max(n * n / 2, curto * 1.5)), longo = r5(Math.max(n * n, medio * 2));
+  return { curto, medio, longo };
+}
+const DURACOES = ['curto', 'medio', 'longo'];
+
+function createRoom({ mode, nTeams, target, email, tema, temas, pessoais, distancia, duracao, cores }) {
   email = String(email || '').trim().slice(0, 120);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('O email não parece válido.');
   const room = {
     email, emailStatus: null, emailFor: 0,
     temas: limparTemas(temas, tema),
+    pessoais: pessoais !== false,   // perguntas personalizadas (ligadas por omissão)
+    distancia: !!distancia,         // jogo à distância: sem desafios nem representações
+    respostasPessoais: [],          // { id, pid, qid, texto, usada, retirada }
+    pessoaisSala: shuffle(PESSOAIS.map((x) => x.id)).slice(0, 4),   // cada sala usa 4 perguntas da lista; cada jogador responde a 3 delas
+    pessoalAlt: 0,
     code: newCode(),
     hostKey: newId(),
     hostId: null,
     mode: mode === 'equipas' ? 'equipas' : 'individual',
     nTeams: Math.min(6, Math.max(2, Number(nTeams) || 2)),
-    target: Math.min(500, Math.max(20, Number(target) || 100)),
+    duracao: DURACOES.includes(duracao) ? duracao : 'medio',
+    target: 100,   // calculado quando o jogo começa (conforme o número de jogadores)
+    cores: CORES_IDS.includes(cores) ? cores : 'natal',
     players: [],
     phase: 'lobby',
     introStart: 0, introEnd: 0,
@@ -167,7 +194,8 @@ function joinRoom(room, name, hostKey) {
   if (room.phase === 'final' || room.phase === 'winner') throw new Error('Este jogo já terminou.');
   let base = name, n = 2;
   while (room.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) name = `${base} ${n++}`;
-  const p = { id: newId(), name, joinedAt: now(), lastSeen: now(), score: 0, team: null, stats: freshStats() };
+  const p = { id: newId(), name, joinedAt: now(), lastSeen: now(), score: 0, palmasRestantes: CFG.palmasPorJogador, team: null, stats: freshStats(),
+    pessoaisPedidas: room.pessoais ? shuffle(room.pessoaisSala || PESSOAIS.map((x) => x.id)).slice(0, CFG.pessoaisPorJogador) : [], pessoaisFeitas: [] };
   room.players.push(p);
   // quem criou a sala manda sempre nela, mesmo que outra pessoa tenha entrado primeiro
   if (hostKey && hostKey === room.hostKey && !room.hostPorChave) { room.hostId = p.id; room.hostPorChave = true; }
@@ -188,6 +216,8 @@ function assignLateTeam(room, p) {
 }
 
 function startGame(room) {
+  room.target = metas(room.players.length)[room.duracao || 'medio'];   // fixo a partir daqui (quem chega atrasado não muda a meta)
+  if (process.env.DLV_META) room.target = Number(process.env.DLV_META);   // só para testes
   if (room.mode === 'equipas') assignTeams(room);
   room.phase = 'intro';
   room.introStart = now();
@@ -204,7 +234,7 @@ function addPoints(room, p, n) {
 
 // ---------------------------------------------------------------- rondas
 function nextQuestion(room) {
-  const doTema = (q) => temNoTema(room, q);
+  const doTema = (q) => temNoTema(room, q) && !(room.distancia && q.tipo === 'desafio');   // à distância não há desafios de representar
   const remaining = PERGUNTAS.filter((q) => doTema(q) && !room.used.has(q.id));
   if (!remaining.length) return null;
   const forced = FORCAR.find((id) => !room.used.has(id));        // só para testes
@@ -225,19 +255,24 @@ function startRound(room) {
     const p = room.players[(room.turn + k) % room.players.length];
     if (isConnected(room, p)) { focus = p; room.turn = (room.turn + k) % room.players.length; break; }
   }
-  const q = nextQuestion(room);
+  const pessoal = room.pessoais && (room.roundNo + 1) % CFG.pessoaisCada === 0 ? rondaPessoal(room, focus) : null;
+  const q = pessoal ? pessoal.q : nextQuestion(room);
   if (!q) return goWinner(room, 'perguntas');
   room.roundNo++;
+  // depois de um desafio de palmas (ou de uma representação), 5 s de pausa: quem ainda estiver a bater palmas
+  // não responde sem querer à pergunta nova
+  const ant = room.round, pausa = ant && (ant.q.tipo === 'desafio' || ant.performerId) ? CFG.pausaDepoisPalmasSeg * 1000 : 0;
   const r = {
-    n: room.roundNo, q, focusId: focus.id, startedAt: now(),
-    deadline: now() + CFG.tempo[q.tipo] * 1000,
+    n: room.roundNo, q, focusId: focus.id, startedAt: now(), bloqueioAte: now() + pausa,
+    deadline: now() + pausa + CFG.tempo[q.tipo] * 1000,
     options: [], answers: new Map(), focusChoice: null, focusT: 0,
     votes: new Map(), palmas: new Set(), taps: new Map(), tapTotal: 0, repTapTotal: 0, lastTap: new Map(), prize: '',
     alvoId: null, exemplo: null, performerId: null, repPalmas: new Set(),
     revealAt: 0, result: null, passed: false,
     penalizedId: room.penalty && room.penalty.round === room.roundNo ? room.penalty.pid : null,
   };
-  if (q.tipo === 'escolha') r.options = shuffle(q.opcoes).slice(0, CFG.maxOpcoes);
+  if (pessoal) Object.assign(r, pessoal.r);
+  else if (q.tipo === 'escolha') r.options = shuffle(q.opcoes).slice(0, CFG.maxOpcoes);
   if (q.tipo === 'simnao') r.options = ['Sim', 'Não'];
   if (q.exemplos) r.exemplo = pick(q.exemplos);
   if (q.alvo) { const others = room.players.filter((p) => p.id !== focus.id); r.alvoId = others.length ? pick(others).id : focus.id; }
@@ -245,10 +280,47 @@ function startRound(room) {
   room.phase = 'question';
 }
 
+// ---------------------------------------------------------------- perguntas personalizadas
+const chaveTxt = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\u{1F300}-\u{1FAFF}\u2600-\u27BF ]/gu, '').replace(/\s+/g, ' ').trim();
+const respostasValidas = (room) => (room.respostasPessoais || []).filter((x) => !x.retirada && x.texto && byId(room, x.pid));
+// Prepara uma ronda «Qual é a resposta de…?» (B) ou «Quem disse isto?» (A), alternando; null se não houver respostas suficientes
+function rondaPessoal(room, focus) {
+  const todas = respostasValidas(room), livres = todas.filter((x) => !x.usada);
+  const tentar = room.pessoalAlt % 2 === 0 ? ['sobre', 'quem'] : ['quem', 'sobre'];
+  for (const tipo of tentar) {
+    if (tipo === 'sobre') {
+      // uma resposta de quem tem a vez + 3 respostas diferentes de outros jogadores à mesma pergunta
+      for (const minha of shuffle(livres.filter((x) => x.pid === focus.id))) {
+        const outras = []; const vistas = new Set([chaveTxt(minha.texto)]);
+        for (const o of shuffle(todas.filter((x) => x.qid === minha.qid && x.pid !== focus.id))) { const k = chaveTxt(o.texto); if (!vistas.has(k)) { vistas.add(k); outras.push(o); } }
+        if (outras.length < 3) continue;
+        const opts = shuffle([minha, ...outras.slice(0, 3)]);
+        const P = PESSOAIS.find((x) => x.id === minha.qid);
+        minha.usada = true; outras.slice(0, 3).forEach((o) => { o.vista = true; }); room.pessoalAlt++;
+        return { q: { id: 0, cat: 0, tipo: 'escolha', pessoal: 'sobre', texto: P.sobre.replace('{nome}', focus.name), curta: P.curta },
+          r: { options: opts.map((x) => x.texto), focusChoice: opts.indexOf(minha), focusT: now(), autorId: focus.id } };
+      }
+    } else {
+      // uma resposta qualquer (de um jogador ligado) e todos adivinham quem a escreveu
+      const ligados = new Set(connectedPlayers(room).map((p) => p.id));
+      if (ligados.size < 3) continue;
+      const cand = livres.filter((x) => ligados.has(x.pid));
+      if (!cand.length) continue;
+      const novas = cand.filter((x) => !x.vista);   // de preferência, uma resposta que ainda não apareceu como opção
+      const esc = pick(novas.length ? novas : cand); const P = PESSOAIS.find((x) => x.id === esc.qid);
+      const nomes = room.players.filter((p) => ligados.has(p.id) || p.id === esc.pid);
+      esc.usada = true; room.pessoalAlt++;
+      return { q: { id: 0, cat: 0, tipo: 'escolha', pessoal: 'quem', texto: 'Quem respondeu isto?', curta: P.curta, pergunta: P.pergunta, resposta: esc.texto },
+        r: { options: nomes.map((p) => p.name), opcoesPid: nomes.map((p) => p.id), focusChoice: nomes.findIndex((p) => p.id === esc.pid), focusT: now(), autorId: esc.pid, semVez: true } };
+    }
+  }
+  return null;
+}
+
 function expected(room) {
   const r = room.round, live = connectedPlayers(room);
   switch (r.q.tipo) {
-    case 'escolha': case 'simnao': return live.length;           // quem tem a vez + adivinhadores
+    case 'escolha': case 'simnao': return r.q.pessoal ? live.filter((p) => p.id !== r.autorId).length : live.length;   // quem tem a vez + adivinhadores
     case 'votacao': case 'premio': return live.length;
     default: return Infinity;                                      // desafio termina com «Terminei» ou tempo
   }
@@ -256,7 +328,7 @@ function expected(room) {
 function responded(room) {
   const r = room.round;
   switch (r.q.tipo) {
-    case 'escolha': case 'simnao': return r.answers.size + (r.focusChoice !== null ? 1 : 0);
+    case 'escolha': case 'simnao': return r.answers.size + (r.focusChoice !== null && !r.q.pessoal ? 1 : 0);
     case 'votacao': case 'premio': return r.votes.size;
     default: return r.palmas.size;
   }
@@ -266,7 +338,9 @@ function maybeReveal(room) {
   const r = room.round;
   const live = connectedPlayers(room).map((p) => p.id);
   let done = false;
-  if (r.q.tipo === 'escolha' || r.q.tipo === 'simnao') {
+  if (r.q.pessoal) {
+    done = live.filter((id) => id !== r.autorId).every((id) => r.answers.has(id));
+  } else if (r.q.tipo === 'escolha' || r.q.tipo === 'simnao') {
     done = (r.focusChoice !== null || !live.includes(r.focusId)) && live.filter((id) => id !== r.focusId).every((id) => r.answers.has(id));
   } else if (r.q.tipo === 'votacao') {
     done = live.every((id) => r.votes.has(id));
@@ -304,10 +378,19 @@ function reveal(room) {
       res.ninguem = guesses.length > 0 && correct.length === 0;
       res.todosIguais = guesses.length >= 2 && guesses.every((g) => g.choice === guesses[0].choice);
       res.natal = r.options[r.focusChoice];
+      if (q.pessoal === 'quem') {   // quem escreveu ganha 1 ponto por cada pessoa que não o descobriu
+        const autor = byId(room, r.autorId), enganados = guesses.length - correct.length;
+        res.autor = autor ? { id: autor.id, name: autor.name } : null; res.enganados = enganados;
+        if (autor && enganados) addPoints(room, autor, Math.min(CFG.pontosEnganarMax, enganados));
+      }
     }
-    if (q.rep) {
+    if (q.rep && !room.distancia) {   // à distância não há «versão com representação»
+      // no mesmo jogo, ninguém representa duas vezes (só repete quando toda a gente já tiver representado)
       const live = connectedPlayers(room);
-      if (live.length) r.performerId = pick(live).id;
+      if (!room.representaram) room.representaram = new Set();
+      let livres = live.filter((p) => !room.representaram.has(p.id));
+      if (!livres.length && live.length) { room.representaram.clear(); livres = live; }
+      if (livres.length) { r.performerId = pick(livres).id; room.representaram.add(r.performerId); }
     }
   } else if (q.tipo === 'votacao' || q.tipo === 'premio') {
     const tally = new Map();
@@ -332,6 +415,39 @@ function reveal(room) {
   r.result = res;
   r.revealAt = now();
   room.phase = 'reveal';
+  guardarMomento(room, r, res);
+}
+
+// ---------------------------------------------------------------- melhores momentos da noite
+const tituloOpt = (o) => { const i = String(o).indexOf(' — '); return (i < 0 ? String(o) : String(o).slice(0, i)).trim(); };
+function guardarMomento(room, r, res) {
+  if (res.passou) return;
+  const q = r.q, foco = byId(room, r.focusId), nome = (id) => (byId(room, id) || {}).name;
+  const h = room.historico || (room.historico = []);
+  if (q.pessoal === 'quem') { if (!res.semResposta) h.push({ tipo: 'quem', autor: res.autor && res.autor.name, resposta: q.resposta, enganados: res.enganados || 0, total: (res.guesses || []).length }); }
+  else if ((q.tipo === 'escolha' || q.tipo === 'simnao') && !res.semResposta && foco) {
+    h.push({ tipo: 'escolha', texto: q.texto, foco: foco.name, resposta: q.tipo === 'simnao' ? (res.correct === 0 ? 'Sim' : 'Não') : tituloOpt(r.options[res.correct]), acertos: res.nAcertos || 0, total: (res.guesses || []).length });
+  } else if (q.tipo === 'votacao' && res.tally && res.tally.length) {
+    const max = res.tally[0].v; h.push({ tipo: 'votacao', texto: q.texto, top: res.tally.filter((x) => x.v === max).map((x) => nome(x.pid)).filter(Boolean), max, total: res.tally.reduce((a, x) => a + x.v, 0) });
+  } else if (q.tipo === 'premio' && res.premiados && res.premiados.length) h.push({ tipo: 'premio', premio: res.prize, nomes: res.premiados.map(nome).filter(Boolean) });
+  else if (q.tipo === 'desafio' && foco && res.taps) h.push({ tipo: 'desafio', foco: foco.name, palmas: res.palmas, taps: res.taps });
+}
+function melhoresMomentos(room) {
+  const h = room.historico || [], m = [], maior = (l, f) => l.slice().sort((a, b) => f(b) - f(a))[0];
+  const esc = h.filter((x) => x.tipo === 'escolha' && x.total >= 2);
+  const surpresa = maior(esc.filter((x) => x.acertos === 0), (x) => x.total);
+  if (surpresa) m.push({ icon: '😱', titulo: 'Ninguém adivinhou!', texto: `${surpresa.foco} respondeu «${surpresa.resposta}» a «${surpresa.texto}»` });
+  const enganou = maior(h.filter((x) => x.tipo === 'quem' && x.enganados > 0), (x) => x.enganados);
+  if (enganou) m.push({ icon: '🙊', titulo: 'Mestre do disfarce', texto: `${enganou.autor} enganou ${enganou.enganados} ${enganou.enganados === 1 ? 'pessoa' : 'pessoas'} com «${enganou.resposta}»` });
+  const conhecido = maior(esc.filter((x) => x.acertos === x.total), (x) => x.total);
+  if (conhecido) m.push({ icon: '🤝', titulo: `Toda a gente conhece ${conhecido.foco}`, texto: `«${conhecido.resposta}» em «${conhecido.texto}»` });
+  const voto = maior(h.filter((x) => x.tipo === 'votacao' && x.total >= 2), (x) => x.max / x.total);
+  if (voto) m.push({ icon: voto.top.length > 1 ? '⚖️' : '👉', titulo: voto.top.length > 1 ? 'Empate renhido' : 'A votação mais clara', texto: `«${voto.texto}» — ${voto.top.join(' e ')}, com ${voto.max} ${voto.max === 1 ? 'voto' : 'votos'}` });
+  const palco = maior(h.filter((x) => x.tipo === 'desafio'), (x) => x.taps);
+  if (palco) m.push({ icon: '👏', titulo: 'A atuação mais aplaudida', texto: `${palco.foco}, com ${palco.taps} ${palco.taps === 1 ? 'palma' : 'palmas'}` });
+  const premio = h.filter((x) => x.tipo === 'premio').pop();
+  if (premio && m.length < 5) m.push({ icon: '🏅', titulo: `«${premio.premio}»`, texto: `foi para ${premio.nomes.join(' e ')}` });
+  return m.slice(0, 5);
 }
 
 function nextRound(room) {
@@ -341,7 +457,7 @@ function nextRound(room) {
     if (p) { addPoints(room, p, r.repPalmas.size * CFG.pontosPalmaRep); p.stats.palmas += r.repPalmas.size; }
   }
   if (room.players.some((p) => p.score >= room.target)) return goWinner(room, 'pontos');
-  room.turn = (room.turn + 1) % room.players.length;
+  if (!(r && r.semVez)) room.turn = (room.turn + 1) % room.players.length;   // «Quem disse isto?» não gasta a vez de ninguém
   startRound(room);
 }
 
@@ -365,9 +481,9 @@ function buildFinal(room) {
 
   const titles = [];
   const best = (fn, min = 1) => { const s = room.players.filter((p) => fn(p) >= min).sort((a, b) => fn(b) - fn(a)); return s.length ? s[0] : null; };
-  const det = best((p) => p.stats.acertos); if (det) titles.push({ icon: '🕵️', title: 'Detetive da Noite', name: det.name, why: `${det.stats.acertos} respostas adivinhadas` });
-  const cel = best((p) => p.stats.votos); if (cel) titles.push({ icon: '👑', title: 'Celebridade da Mesa', name: cel.name, why: `${cel.stats.votos} votos em «Quem é mais provável?»` });
-  const pal = best((p) => p.stats.palmas); if (pal) titles.push({ icon: '🎭', title: 'Estrela do Palco', name: pal.name, why: `${pal.stats.palmas} palmas` });
+  const det = best((p) => p.stats.acertos); if (det) titles.push({ icon: '🕵️', title: 'Detetive da Noite', name: det.name, why: `${det.stats.acertos} ${det.stats.acertos === 1 ? 'resposta adivinhada' : 'respostas adivinhadas'}` });
+  const cel = best((p) => p.stats.votos); if (cel) titles.push({ icon: '👑', title: 'Celebridade da Mesa', name: cel.name, why: `${cel.stats.votos} ${cel.stats.votos === 1 ? 'voto' : 'votos'} em «Quem é mais provável?»` });
+  const pal = best((p) => p.stats.palmas); if (pal) titles.push({ icon: '🎭', title: 'Estrela do Palco', name: pal.name, why: `${pal.stats.palmas} ${pal.stats.palmas === 1 ? 'palma' : 'palmas'}` });
   const mist = room.players.filter((p) => p.stats.vezes > 0).sort((a, b) => a.stats.adivinhado / a.stats.vezes - b.stats.adivinhado / b.stats.vezes)[0];
   if (mist && room.players.length > 2) titles.push({ icon: '🌀', title: 'Mistério Ambulante', name: mist.name, why: 'a pessoa mais difícil de adivinhar' });
 
@@ -378,10 +494,12 @@ function buildFinal(room) {
     teams = room.teams.map((name, i) => {
       const base = room.players.filter((p) => p.team === i).reduce((s, p) => s + p.score, 0);
       const factor = sizes[i] ? maxSize / sizes[i] : 1;           // bónus para equipas mais pequenas
-      return { name, size: sizes[i], base, bonus: Math.round(base * factor) - base, total: Math.round(base * factor) };
+      const membros = room.players.filter((p) => p.team === i).sort((a, b) => b.score - a.score).map((p) => ({ pid: p.id, name: p.name, score: p.score }));
+      return { name, size: sizes[i], base, bonus: Math.round(base * factor) - base, total: Math.round(base * factor), membros };
     }).sort((a, b) => b.total - a.total);
+    teams.forEach((t, i) => { t.pos = i > 0 && t.total === teams[i - 1].total ? teams[i - 1].pos : i + 1; });   // empates: mesmo lugar
   }
-  return { ranking, titles, teams, reason: room.endReason };
+  return { ranking, titles, teams, momentos: melhoresMomentos(room), reason: room.endReason };
 }
 
 // guarda o registo do jogo e envia o pódio para o email de quem criou a sala
@@ -394,16 +512,16 @@ function finishGame(room) {
     sala: room.code, terminado: new Date().toISOString(), motivo: f.reason,
     jogadores: room.players.length, rondas: room.roundNo, modo: room.mode, tema: resumoTemas(room).nome,
     classificacao: f.ranking.map((x) => ({ posicao: x.pos, nome: x.name, pontos: x.score, equipa: teamName(x.team), mensagem: x.msg || null })),
-    equipas: f.teams, titulos: f.titles,
+    equipas: f.teams, titulos: f.titles, momentos: f.momentos,
   };
   room.emailStatus = room.email ? 'a-enviar' : null;
   registarJogo(rec, room.email).then((st) => { room.emailStatus = room.email ? st : null; broadcast(room); });
 }
 
 function restart(room) {
-  room.players.forEach((p) => { p.score = 0; p.stats = freshStats(); p.team = null; });
-  room.used = new Set(); room.turn = 0; room.roundNo = 0; room.round = null;
-  room.penalty = null;
+  room.players.forEach((p) => { p.score = 0; p.stats = freshStats(); p.team = null; p.palmasRestantes = CFG.palmasPorJogador; });
+  room.used = new Set(); room.turn = 0; room.roundNo = 0; room.round = null; room.fotoApagarEm = 0; room.historico = [];
+  room.penalty = null; room.representaram = new Set(); (room.respostasPessoais || []).forEach((x) => { x.usada = false; });
   room.endVotes = new Set(); room.final = null; room.endReason = null; room.teams = null;
   startGame(room);
 }
@@ -423,35 +541,85 @@ function act(room, pid, a) {
       if (room.phase !== 'lobby' || !canLead(room, pid)) return;
       if (room.players.length < CFG.minJogadores) throw new Error(`São precisos pelo menos ${CFG.minJogadores} jogadores.`);
       startGame(room); break;
+    case 'pessoal': {   // resposta (ou «saltar») a uma pergunta personalizada
+      const p = byId(room, pid);
+      if (!room.pessoais || !p || !(p.pessoaisPedidas || []).includes(a.qid) || (p.pessoaisFeitas || []).includes(a.qid)) return;
+      const texto = String(a.texto || '').replace(/\s+/g, ' ').trim().slice(0, CFG.pessoaisLetras);
+      p.pessoaisFeitas = [...(p.pessoaisFeitas || []), a.qid];
+      if (texto && !a.saltar) room.respostasPessoais.push({ id: newId(), pid, qid: a.qid, texto, usada: false, retirada: false });
+      break;
+    }
+    case 'pessoal-retirar': {   // quem criou a sala retira uma resposta (sem saber de quem é)
+      if (!canLead(room, pid)) return;
+      const x = (room.respostasPessoais || []).find((y) => y.id === a.id);
+      if (x) x.retirada = true;
+      break;
+    }
+    case 'duracao': {   // quem criou a sala muda a duração nas inscrições
+      if (!canLead(room, pid) || room.phase !== 'lobby' || !DURACOES.includes(a.v)) return;
+      room.duracao = a.v; break;
+    }
+    case 'cores': {   // quem criou a sala muda as cores nas inscrições
+      if (!canLead(room, pid) || room.phase !== 'lobby' || !CORES_IDS.includes(a.v)) return;
+      room.cores = a.v; break;
+    }
+    case 'saltar': {   // quem criou a sala salta a pergunta (ninguém ganha pontos)
+      if (!canLead(room, pid) || room.phase !== 'question') return;
+      room.avisoSalto = r.n; nextRound(room); break;
+    }
+    case 'retirar': {   // quem criou a sala retira um jogador (ex.: saiu do jantar)
+      if (!canLead(room, pid) || a.target === room.hostId) return;
+      const i = room.players.findIndex((p) => p.id === a.target); if (i < 0) return;
+      room.players.splice(i, 1);
+      if (i < room.turn) room.turn--;
+      if (room.turn >= room.players.length) room.turn = 0;
+      room.endVotes.delete(a.target);
+      (room.respostasPessoais || []).forEach((x) => { if (x.pid === a.target) x.retirada = true; });
+      if (r && room.phase === 'question' && (r.focusId === a.target && r.q.pessoal !== 'quem' || r.autorId === a.target)) { room.avisoSalto = r.n; nextRound(room); }
+      else if (r && room.phase === 'question') maybeReveal(room);
+      break;
+    }
+    case 'reacao': {   // reações com emojis: aparecem a flutuar no ecrã de todos
+      const p = byId(room, pid); if (!p || !REACOES.includes(a.e)) return;
+      const t = now(); if (t - (p.ultimaReacao || 0) < 350) return; p.ultimaReacao = t;
+      room.reacoes = (room.reacoes || []).filter((x) => t - x.t < 4000).slice(-40);
+      room.reacoes.push({ id: room.reacaoSeq = (room.reacaoSeq || 0) + 1, e: a.e, t });
+      room.reacoesPorEnviar = true;
+      return;   // não envia logo: as reações seguem juntas, de meio em meio segundo
+    }
     case 'answer': {
-      if (room.phase !== 'question' || !r.options.length) return;
+      if (room.phase !== 'question' || !r.options.length || now() < (r.bloqueioAte || 0)) return;
       const c = Number(a.choice);
       if (!(c >= 0 && c < r.options.length)) return;
-      if (pid === r.focusId) { if (r.focusChoice === null) { r.focusChoice = c; r.focusT = now(); } }
+      if (r.q.pessoal) { if (pid === r.autorId || r.answers.has(pid)) return; r.answers.set(pid, { choice: c, t: now() }); }   // quem escreveu não adivinha
+      else if (pid === r.focusId) { if (r.focusChoice === null) { r.focusChoice = c; r.focusT = now(); } }
       else if (!r.answers.has(pid)) r.answers.set(pid, { choice: c, t: now() });   // sem alterar respostas
       maybeReveal(room); break;
     }
     case 'vote': {
-      if (room.phase !== 'question' || !['votacao', 'premio'].includes(r.q.tipo)) return;
-      if (r.votes.has(pid) || a.target === pid || !byId(room, a.target)) return;
+      if (room.phase !== 'question' || !['votacao', 'premio'].includes(r.q.tipo) || now() < (r.bloqueioAte || 0)) return;
+      if (r.votes.has(pid) || !byId(room, a.target)) return;   // pode-se votar em si próprio
       r.votes.set(pid, a.target); maybeReveal(room); break;
     }
     case 'prize':
-      if (room.phase !== 'question' || r.q.tipo !== 'premio' || pid !== r.focusId) return;
+      if (room.phase !== 'question' || r.q.tipo !== 'premio' || pid !== r.focusId || now() < (r.bloqueioAte || 0)) return;
       r.prize = String(a.text || '').trim().slice(0, 60); maybeReveal(room); break;
     case 'palmas': {                               // pode-se bater palmas várias vezes (conta quem mais palmas deu)
       const t = now();
       if (t - (r.lastTap.get(pid) || 0) < 120) return;   // evita toques repetidos demasiado rápidos
       r.lastTap.set(pid, t);
+      const quem = byId(room, pid);
+      if (!quem || (quem.palmasRestantes ?? CFG.palmasPorJogador) <= 0) return;   // já gastou as 20 palmas
       if (room.phase === 'question' && r.q.tipo === 'desafio' && pid !== r.focusId) {
         r.palmas.add(pid); r.taps.set(pid, Math.min(99, (r.taps.get(pid) || 0) + 1)); r.tapTotal++;
       } else if (room.phase === 'reveal' && r.performerId && pid !== r.performerId) {
         r.repPalmas.add(pid); r.repTapTotal++;
-      }
+      } else return;
+      quem.palmasRestantes = (quem.palmasRestantes ?? CFG.palmasPorJogador) - 1;
       break;
     }
     case 'pass':                                   // passar a pergunta (castigo na ronda seguinte)
-      if (room.phase !== 'question' || pid !== r.focusId || r.q.tipo === 'votacao') return;
+      if (room.phase !== 'question' || pid !== r.focusId || r.q.tipo === 'votacao' || now() < (r.bloqueioAte || 0)) return;
       if (r.focusChoice !== null || r.prize) return;   // depois de responder já não dá
       r.passed = true;
       room.penalty = { pid, round: room.roundNo + 1 };
@@ -489,6 +657,10 @@ setInterval(() => {
     if (changed) broadcast(room);
     if (t - room.lastActivity > CFG.salaExpiraHoras * 3600e3 && room.clients.size === 0) { rooms.delete(room.code); salasAlteradas = true; }
   }
+  for (const room of rooms.values()) if (room.reacoesPorEnviar) { room.reacoesPorEnviar = false; broadcast(room); }
+  for (const room of rooms.values()) {   // a foto da sala é apagada 1 hora depois do fim do jogo
+    if (room.foto && room.phase === 'final') { room.fotoApagarEm = room.fotoApagarEm || t + 3600e3; if (t >= room.fotoApagarEm) { room.foto = null; room.fotoApagarEm = 0; broadcast(room); } }
+  }
   if (salasAlteradas && t - ultimaGravacao > 2000) guardarSalas();
 }, 500);
 
@@ -497,10 +669,10 @@ function view(room, pid) {
   const me = pid ? byId(room, pid) : null;
   const pub = (p) => p && ({ id: p.id, name: p.name, team: p.team, on: isConnected(room, p) });
   const v = {
-    now: now(), code: room.code, phase: room.phase, mode: room.mode, target: room.target,
+    now: now(), code: room.code, phase: room.phase, mode: room.mode, target: room.phase === 'lobby' ? metas(room.players.length)[room.duracao || 'medio'] : room.target,
     tema: resumoTemas(room),
     teams: room.teams || null,
-    me: me ? { id: me.id, name: me.name, team: me.team, host: me.id === room.hostId || canLead(room, me.id) } : null,
+    me: me ? { id: me.id, name: me.name, team: me.team, host: me.id === room.hostId || canLead(room, me.id), palmas: me.palmasRestantes ?? CFG.palmasPorJogador } : null,
     players: room.players.map(pub),
     hostName: (byId(room, room.hostId) || {}).name || null,
     introStart: room.introStart, introEnd: room.introEnd,
@@ -508,22 +680,35 @@ function view(room, pid) {
     winnerUntil: room.winnerUntil,
     email: me && me.id === room.hostId && room.email ? { status: room.emailStatus, para: room.email.replace(/^(.).*?(.?)@/, (m, a, b) => `${a}***${b}@`) } : null,
     autora: AUTORA,
-    cfg: { tempo: CFG.tempo, pontosPalma: CFG.pontosPalma, bonusPremio: CFG.bonusPremio, proximaLivreSeg: CFG.proximaLivreSeg },
+    foto: room.foto ? room.foto.v : null,
+    distancia: !!room.distancia,
+    duracao: room.duracao || 'medio', metas: metas(room.players.length), cores: room.cores || 'natal',
+    reacoes: (room.reacoes || []).filter((x) => now() - x.t < 4000).map((x) => ({ id: x.id, e: x.e })),
+    avisoSalto: room.round && room.avisoSalto === room.round.n - 1 ? true : false,
+    pessoais: room.pessoais ? {
+      minhas: me ? (me.pessoaisPedidas || []).map((id) => ({ id, pergunta: (PESSOAIS.find((x) => x.id === id) || {}).pergunta, feita: (me.pessoaisFeitas || []).includes(id) })) : [],
+      total: respostasValidas(room).length,
+      // quem criou a sala vê as respostas SEM nomes, para poder retirar alguma que não seja adequada
+      lista: me && me.id === room.hostId && room.phase === 'lobby' ? respostasValidas(room).map((x) => ({ id: x.id, texto: x.texto, curta: (PESSOAIS.find((y) => y.id === x.qid) || {}).curta })).sort((a, b) => a.curta.localeCompare(b.curta)) : null,
+    } : null,
+    cfg: { tempo: CFG.tempo, palmasPorJogador: CFG.palmasPorJogador, pontosPalma: CFG.pontosPalma, bonusPremio: CFG.bonusPremio, proximaLivreSeg: CFG.proximaLivreSeg },
   };
   const r = room.round;
   if (r && (room.phase === 'question' || room.phase === 'reveal')) {
     const q = r.q, alvo = byId(room, r.alvoId);
-    const isFocus = me && me.id === r.focusId;
+    const isFocus = me && me.id === r.focusId && q.pessoal !== 'quem';
     v.round = {
-      n: r.n, deadline: r.deadline, revealAt: r.revealAt,
+      n: r.n, deadline: r.deadline, revealAt: r.revealAt, bloqueioAte: r.bloqueioAte || 0,
       q: {
-        id: q.id, cat: q.cat, catNome: CATEGORIAS[q.cat].nome, catEmoji: CATEGORIAS[q.cat].emoji, tipo: q.tipo,
-        texto: alvo ? q.texto.replace('{alvo}', alvo.name) : q.texto, falar: !!q.falar, temRep: !!q.rep,
+        id: q.id, cat: q.cat, catNome: q.pessoal ? (q.pessoal === 'quem' ? 'Quem disse isto?' : 'Pergunta personalizada') : CATEGORIAS[q.cat].nome, catEmoji: q.pessoal ? '🙋' : CATEGORIAS[q.cat].emoji, tipo: q.tipo,
+        pessoal: q.pessoal || null, curta: q.curta || null, pergunta: q.pergunta || null, resposta: q.resposta || null,
+        texto: alvo ? q.texto.replace('{alvo}', alvo.name) : q.texto, falar: !!q.falar, temRep: !!q.rep && !room.distancia,
       },
       options: r.options, exemplo: r.exemplo, alvo: pub(alvo),
-      focus: pub(byId(room, r.focusId)), isFocus,
+      focus: q.pessoal === 'quem' ? null : pub(byId(room, r.focusId)), isFocus,
+      souAutor: !!(me && q.pessoal && me.id === r.autorId),   // só o próprio sabe que a resposta é sua
       responded: responded(room), expected: Math.min(expected(room), 999),
-      myChoice: !me ? null : isFocus ? r.focusChoice : (r.answers.get(me.id) || {}).choice ?? null,
+      myChoice: !me ? null : q.pessoal ? (me.id === r.autorId ? r.focusChoice : (r.answers.get(me.id) || {}).choice ?? null) : isFocus ? r.focusChoice : (r.answers.get(me.id) || {}).choice ?? null,
       myVote: me ? r.votes.get(me.id) || null : null,
       iClapped: me ? r.palmas.has(me.id) : false,
       myTaps: me ? r.taps.get(me.id) || 0 : 0, taps: r.tapTotal, repTaps: r.repTapTotal,
@@ -559,11 +744,19 @@ function broadcast(room) { salasAlteradas = true; for (const [res, c] of room.cl
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 
 function json(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); }
-function body(req) {
+function body(req, max = 1e5) {
   return new Promise((ok, ko) => {
-    let d = ''; req.on('data', (c) => { d += c; if (d.length > 1e5) { req.destroy(); ko(new Error('demasiado grande')); } });
+    let d = ''; req.on('data', (c) => { d += c; if (d.length > max) { req.destroy(); ko(new Error('demasiado grande')); } });
     req.on('end', () => { try { ok(d ? JSON.parse(d) : {}); } catch (e) { ko(e); } });
   });
+}
+// Estatísticas Umami (opcional): defina UMAMI_ID (e, se tiver servidor próprio, UMAMI_SRC) no alojamento.
+// O código da sala (?sala=…) não é enviado: data-exclude-search. Nunca se enviam nomes, respostas nem emails.
+function umamiTag() {
+  const id = String(process.env.UMAMI_ID || '').trim();
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return '';
+  const src = String(process.env.UMAMI_SRC || 'https://cloud.umami.is/script.js').trim().replace(/"/g, '');
+  return `<script defer src="${src}" data-website-id="${id}" data-exclude-search="true" data-exclude-hash="true"></script>`;
 }
 function serveStatic(req, res, urlPath) {
   let p = decodeURIComponent(urlPath);
@@ -577,7 +770,7 @@ function serveStatic(req, res, urlPath) {
       const proto = String(req.headers['x-forwarded-proto'] || (req.socket.encrypted ? 'https' : 'http')).split(',')[0];
       const origem = `${proto}://${req.headers['x-forwarded-host'] || req.headers.host}`;
       res.writeHead(200, { 'Content-Type': MIME[ext], 'Cache-Control': 'no-cache' });
-      return res.end(fs.readFileSync(file, 'utf8').replace(/\{\{ORIGEM\}\}/g, origem));
+      return res.end(fs.readFileSync(file, 'utf8').replace(/\{\{ORIGEM\}\}/g, origem).replace('{{UMAMI}}', umamiTag()));
     }
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300' });
     fs.createReadStream(file).pipe(res);
@@ -611,8 +804,25 @@ const server = http.createServer(async (req, res) => {
     if (!room) return json(res, 404, { error: 'Sala não encontrada. Confirma o código ou o link.' });
     room.lastActivity = now();
 
+    // POST /api/SALA/foto  {hostKey, foto: "data:image/jpeg;base64,..." | null} — foto da sala (só quem a criou)
+    if (parts[2] === 'foto' && req.method === 'POST') {
+      const b = await body(req, 1.6e6);
+      if (b.hostKey !== room.hostKey) return json(res, 403, { error: 'Só quem criou a sala pode pôr a foto.' });
+      if (!b.foto) { room.foto = null; broadcast(room); return json(res, 200, { ok: true }); }
+      const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.foto));
+      if (!m || m[2].length > 1.5e6) return json(res, 400, { error: 'Foto inválida ou demasiado grande.' });
+      room.foto = { tipo: m[1], b64: m[2], v: now() };
+      broadcast(room);
+      return json(res, 200, { ok: true });
+    }
+    // GET /api/SALA/foto — a foto só existe enquanto a sala estiver aberta (é apagada 1 hora depois do fim do jogo)
+    if (parts[2] === 'foto' && req.method === 'GET') {
+      if (!room.foto) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': `image/${room.foto.tipo}`, 'Cache-Control': 'private, max-age=3600' });
+      return res.end(Buffer.from(room.foto.b64, 'base64'));
+    }
     // GET /api/SALA/existe
-    if (parts[2] === 'existe') return json(res, 200, { ok: true, phase: room.phase });
+    if (parts[2] === 'existe') return json(res, 200, { ok: true, phase: room.phase, cores: room.cores || 'natal' });
 
     // GET /api/SALA/eventos?pid=...  (Server-Sent Events)
     if (parts[2] === 'eventos' && req.method === 'GET') {
