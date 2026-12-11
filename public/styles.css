@@ -379,3 +379,24 @@ input[type=text]:focus, select:focus { border-color: var(--gold-2); }
 .card:not(.glass) .muted { color: var(--muted); }   /* texto secundário legível dentro dos cartões claros */
 .tema-ano .scene .elfo { display: none; }   /* passagem de ano: sem o elfo e as prendas */
 .tema-ano .scene .flocos i { background: #f6d77a; box-shadow: 0 0 6px rgba(246,215,122,.9); }   /* flocos dourados na passagem de ano */
+
+/* botões sempre visíveis: letra maior e som */
+#ferramentas { position: fixed; left: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 40; display: flex; gap: 6px; }
+#ferramentas button { width: 42px; height: 42px; border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; font: 900 16px var(--font-body, Nunito), sans-serif; border: 1.5px solid rgba(255,255,255,.35); backdrop-filter: blur(4px); }
+#ferramentas button.on { background: var(--gold); color: var(--ink); }
+body { padding-bottom: 60px; }
+html.letra-grande #app { zoom: 1.18; }
+/* pausa */
+.pausacard { background: var(--gold); color: var(--ink); border-radius: var(--radius); padding: 18px; text-align: center; margin-bottom: 12px; box-shadow: var(--shadow); }
+.pausacard .pz { font-size: 44px; line-height: 1; }
+.pausacard .h2 { color: var(--ink); text-shadow: none; }
+/* ronda de treino */
+.treino { background: rgba(255,255,255,.16); border: 2px dashed rgba(255,255,255,.55); border-radius: 14px; padding: 10px 12px; text-align: center; margin-bottom: 10px; font-size: 15px; }
+html.em-pausa [data-act="answer"],html.em-pausa [data-act="palma"],html.em-pausa [data-act="vote"]{opacity:.4;pointer-events:none}
+.avisoguardar{background:#fff3cd;color:#7a4b00;border:2px dashed #e0a800;border-radius:14px;padding:8px 12px;font-size:15px;font-weight:700;line-height:1.35}
+.redes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.redes .btn { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 17px; padding: 13px 8px; }
+.redes .btn svg { width: 22px; height: 22px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.btn.tt { background: #111; color: #fff; box-shadow: 0 6px 0 #ff0050, 0 12px 24px rgba(0,0,0,.25); }
+.btn.li { background: #0a66c2; color: #fff; box-shadow: 0 6px 0 #074a8c, 0 12px 24px rgba(0,0,0,.25); }
+.btn.xx { background: #000; color: #fff; box-shadow: 0 6px 0 #444, 0 12px 24px rgba(0,0,0,.25); }

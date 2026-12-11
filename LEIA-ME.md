@@ -12,9 +12,8 @@ Cada pessoa joga no seu telemóvel; uma pessoa cria a sala e envia o link às ou
 | `server.js` | O servidor do jogo (salas, rondas, pontuação, fim de jogo) |
 | `perguntas.js` | As 100 perguntas, por categoria. **Pode editar à vontade.** |
 | `public/` | A aplicação que aparece nos telemóveis (ecrãs, sons, animações) |
-| `public/sons/` | (opcional) sons próprios em MP3 para substituir os sons sintetizados |
-| `registo.js` | Guarda o registo de cada jogo e envia o pódio por email |
-| `config.exemplo.json` | Modelo para configurar o envio de email |
+| `public/sons/` | as gravações dos sons (riso, Ho! Ho! Ho!, tambor, vencedor, pódio, óóóhhh, aplauso do desafio e palma de cada jogador); os outros sons são feitos no próprio telemóvel |
+| `registo.js` | Guarda o registo de cada jogo (o envio por email já não é usado) |
 | `registos/` | Criada automaticamente: um ficheiro por jogo + `jogos.csv` (abre no Excel) |
 
 Não precisa de base de dados nem de instalar bibliotecas: só **Node.js 18 ou mais recente**.
@@ -81,7 +80,7 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 
 ## Como se joga
 
-1. **Ecrã inicial** → «Criar novo jogo» → escolher *Individual* ou *Equipas* e os pontos para vencer (60, 100 ou 150).
+1. **Ecrã inicial** → «Criar novo jogo» → escolher *Individual* ou *Equipas*, os temas, as cores, a duração (Curto/Médio/Longo), «Juntos» ou «À distância» e, se quiser, uma foto da sala.
 2. Quem cria a sala escreve o nome e envia o link (botões **Copiar** / **Enviar**, que abre o WhatsApp ou a partilha do telemóvel). Também se pode entrar com o código de 5 letras.
 3. **Inscrições sem limite de tempo.** A ordem de inscrição é a ordem de jogo. O jogo só começa quando quem criou a sala carregar em «Começar o jogo!» — assim ninguém fica de fora por escrever mais devagar. (Se quem criou a sala perder a ligação, qualquer jogador pode dar início.) Quem chegar depois de o jogo começar ainda pode entrar: fica no fim da fila.
 4. **Contagem decrescente**: os nomes aparecem do último ao primeiro inscrito, e o primeiro jogador é revelado com rufar de tambores.
@@ -94,12 +93,17 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
    - **Cada jogador tem 20 palmas para o jogo todo** (desafios e representações) e vê quantas ainda tem.
    - **Cores**: 7 temas à escolha (Natal clássico, Inverno azul, Bombom, Chocolate e caramelo e, para a passagem de ano, Champanhe, Meia-noite, Fogo de artifício — com brilhos dourados). Valem para todos os telemóveis e para as imagens de partilha.
    - **Duração e meta de pontos**: Curto/Médio/Longo, calculados ao começar conforme o número de jogadores N — Longo = N×N, Médio = metade, Curto = um terço; mínimo de 5 rondas (Curto ≥ 5×N, os outros na mesma proporção). Ex.: 10 jogadores → 50/75/150; 22 → 165/250/500.
+   - **Meta no jogo por equipas**: conta a soma dos pontos da equipa (com o bónus das equipas mais pequenas). A meta da equipa = meta individual × tamanho da maior equipa ÷ 2 (por exemplo, 20 jogadores em 4 equipas de 5, Curto: 135 × 5 ÷ 2 ≈ 340 pontos). Ganha a primeira equipa a lá chegar.
    - **Temas de passagem de ano** (Champanhe, Meia-noite, Fogo de artifício): sem o elfo e as prendas no ecrã inicial, brilhos e flocos dourados, 🥂🎆 no título. Quem entra por um link vê logo as cores da sala.
    - **Juntos ou à distância** (ao criar a sala): à distância não entram desafios nem versões com representação; as inscrições aconselham uma videochamada.
    - **Reações** 😂 😮 👏 ❤️ na revelação e no pódio: flutuam no ecrã de todos (enviadas em grupo, de meio em meio segundo, para não sobrecarregar o servidor).
    - **Controlos de quem criou a sala**: ✖ ao lado de cada nome nas inscrições; botão ⚙️ no jogo com «Saltar esta pergunta» e «Retirar» jogador.
-   - **Os melhores momentos da noite**: resumo no fim (e no email) com até 5 momentos.
-   - **Foto da sala** (opcional): quem cria a sala pode pôr uma foto (mesa, sala, escritório…). Aparece nas inscrições e por trás do pódio (e nas imagens de partilha). O telemóvel reduz a foto antes de a enviar; a foto fica só na memória do servidor (nunca em disco, registos ou email) e é apagada 1 hora depois do fim do jogo.
+   - **Pausa** (botão ⚙️ de quem criou a sala → «⏸️ Pausa»): o tempo para em todos os telemóveis e ninguém consegue responder; «▶️ Continuar o jogo» retoma exatamente onde estava (o tempo da pausa não conta).
+   - **Ronda de treino**: a 1.ª pergunta é sempre de escolha múltipla e não conta pontos. Quem tinha a vez volta a jogar a seguir, já a sério.
+   - **Botões fixos no canto inferior esquerdo**: «Aa» aumenta a letra (para quem vê mal ao perto) e 🔊/🔇 liga ou desliga o som. Cada telemóvel guarda a sua escolha.
+   - **Segunda via de ligação**: se a rede do local (empresa, restaurante, hotel) bloquear a ligação em tempo real, ao fim de 25 segundos sem sinal o telemóvel passa a perguntar ao servidor o estado do jogo de 2,5 em 2,5 segundos, e volta à ligação normal logo que possa. O jogador não precisa de fazer nada.
+   - **Os melhores momentos da noite**: resumo no fim com até 5 momentos.
+   - **Foto da sala** (opcional): quem cria a sala pode tirar uma foto na hora («📸 Tirar foto agora», abre a câmara) ou escolher uma da galeria (mesa, sala, escritório…). Aparece nas inscrições e por trás do pódio (e nas imagens de partilha). O telemóvel reduz a foto antes de a enviar; a foto fica só na memória do servidor (nunca em disco, registos ou email) e é apagada 1 hora depois do fim do jogo.
    - **Perguntas personalizadas** (opção ao criar a sala, ligada por omissão): nas inscrições, cada jogador responde a 3 perguntas curtas (lista em `pessoais.js`; cada sala usa 4 delas). Uma ronda a cada 3 usa essas respostas: «Qual é a resposta de…?» (as opções erradas são respostas dos colegas) ou «Quem disse isto?» (todos adivinham quem escreveu; quem escreveu ganha 1 ponto por cada pessoa enganada, até 5). Quem criou a sala pode retirar respostas, sem ver os nomes.
    - Nas representações, ninguém é sorteado duas vezes no mesmo jogo (só repete quando toda a gente já representou).
    - No jogo por equipas, o pódio mostra as equipas e, a seguir, a constituição de cada uma.
@@ -124,21 +128,17 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 - Aparece **«Temos um vencedor!»** durante 15 segundos e depois, em todos os ecrãs, o pódio com 1.º, 2.º e 3.º lugar, a classificação completa, as equipas e os **títulos da noite** (Detetive da Noite, Celebridade da Mesa, Estrela do Palco, Mistério Ambulante).
 - Quem criou a sala pode carregar em «Jogar outra vez» com os mesmos jogadores.
 
-## Registo dos jogos e envio por email
+## Guardar os resultados e registo dos jogos
 
-- Quem cria a sala pode escrever o **seu email** (opcional). No fim do jogo recebe um email com o **pódio, a classificação completa, as equipas e os títulos da noite**.
-- **Todos os jogos ficam guardados** no servidor, na pasta `registos/`, mesmo sem email:
+- **Já não há envio por email.** No ecrã final, cada jogador tem o cartão «📥 Guarda os resultados» com dois botões:
+  - **🏆 Pódio**: a imagem do pódio;
+  - **📋 Classificação completa**: uma imagem comprida com a data, todas as posições e pontos, as equipas com os seus membros (no jogo por equipas), os títulos da noite e os melhores momentos. A linha de quem a descarrega aparece destacada a dourado.
+- Por baixo aparece o aviso «⏳ Guarda já!», porque a sala apaga-se 12 horas depois da última atividade.
+- As imagens são desenhadas no próprio telemóvel: funcionam mesmo no plano gratuito do Render, sem configurar nada.
+- **Todos os jogos ficam guardados** no servidor, na pasta `registos/`:
   - `registos/AAAA-MM-DD_HHMM_SALA.json`: o registo completo de cada jogo;
   - `registos/jogos.csv`: uma linha por jogador (data, sala, posição, nome, pontos, equipa). Abre diretamente no Excel e pode ser importado no NocoDB.
-- O email de quem cria a sala só é guardado enquanto o jogo decorre (para poder ser enviado no fim, mesmo que o servidor reinicie) e **não** fica nos registos.
-
-**Para ativar o envio de email**, copie `config.exemplo.json` para `config.json` e preencha com os dados SMTP da conta de email que vai enviar (por exemplo, uma conta do Portugal dos Pequenitos ou do Microsoft 365):
-
-```json
-{ "smtp": { "servidor": "smtp.office365.com", "porta": 587, "utilizador": "jogo@...", "palavraPasse": "...", "remetente": "Diz lá a verdade! <jogo@...>" } }
-```
-A porta 465 usa ligação segura direta; a porta 587 usa STARTTLS. Em alternativa, pode usar as variáveis `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` e `SMTP_FROM`.
-Se o email não estiver configurado, o jogo funciona na mesma e quem criou a sala vê o aviso «os resultados ficaram guardados no registo».
+  - No plano gratuito do Render, o disco apaga-se quando o servidor reinicia; por isso, as imagens no telemóvel são a cópia que fica.
 
 ## Ecrã inicial
 
@@ -154,7 +154,7 @@ A seguir ao ecrã de entusiasmo, todos os jogadores veem um ecrã que explica o 
 
 ## Fora do pódio
 
-No ecrã final (e no email), quem não ficou nos 3 primeiros lugares aparece na lista «Fora do pódio… por agora!», com os pontos e uma frase divertida para não desistir. Quem fica em último recebe a frase da «lanterna vermelha». As frases estão no início de `server.js` (`FORA_DO_PODIO`) e podem ser alteradas.
+No ecrã final (e na imagem da classificação completa), quem não ficou nos 3 primeiros lugares aparece na lista «Fora do pódio… por agora!», com os pontos e uma frase divertida para não desistir. Quem fica em último recebe a frase da «lanterna vermelha». As frases estão no início de `server.js` (`FORA_DO_PODIO`) e podem ser alteradas.
 
 ## Partilhar nas redes sociais
 
@@ -182,6 +182,8 @@ Os sons são gerados no próprio telemóvel, exceto sete gravações escolhidas 
 | Contagem antes do 1.º jogador | rufar de tambores (gravação) |
 | Vencedor | som do vencedor (gravação) + «Temos um vencedor!» |
 | Pódio final | aplauso (gravação) |
+
+**À distância**, o som fica mais baixo (para não fazer eco na videochamada) e cada jogador pode desligá-lo no botão 🔇.
 
 As vozes usam a voz em português do próprio telemóvel, por isso podem soar diferentes de aparelho para aparelho.
 **Para usar gravações próprias** (ex.: alguém da equipa a fazer a voz do Pai Natal), coloque ficheiros MP3 em `public/sons/` com estes nomes:

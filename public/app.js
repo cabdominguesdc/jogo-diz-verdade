@@ -17,7 +17,7 @@
   const AUTORA = 'Sandra Domingues';
   const S = {
     step: 'splash', state: null, offset: 0, es: null, pid: null, hostKey: null,
-    setup: { mode: 'individual', nTeams: 2, duracao: 'medio', cores: 'natal', pessoais: true, distancia: false, temas: ['natal'], email: LS.get('dlv:email') || '' },
+    setup: { mode: 'individual', nTeams: 2, duracao: 'medio', cores: 'natal', pessoais: true, distancia: false, temas: ['natal'] },
     share: null,
     lastHtml: '', roomError: '', joinCode: '',
   };
@@ -39,7 +39,9 @@
   //  flash, vencedor, palmas, tambor  (.mp3, .ogg ou .wav)
   // ===================================================================
   const Snd = {
-    ctx: null, files: {}, bufs: {}, raw: {}, base: '/sons/', voice: null, muted: LS.get('dlv:mute') === '1',
+    ctx: null, files: {}, bufs: {}, raw: {}, base: '/sons/', voice: null, muted: LS.get('dlv:mute') === '1', vol: 1, master: null,
+    out() { if (!this.master) { this.master = this.ctx.createGain(); this.master.gain.value = this.vol; this.master.connect(this.ctx.destination); } return this.master; },
+    volume(v) { this.vol = v; if (this.master) this.master.gain.value = v; },
     unlock() {
       try {
         if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -74,7 +76,7 @@
     file(name) {
       const k = String(name).toLowerCase();
       if (this.bufs[k] && this.ctx) {
-        try { const src = this.ctx.createBufferSource(); src.buffer = this.bufs[k]; src.connect(this.ctx.destination); src.start(); return true; } catch (e) {}
+        try { const src = this.ctx.createBufferSource(); src.buffer = this.bufs[k]; src.connect(this.out()); src.start(); return true; } catch (e) {}
       }
       const f = this.files[k]; if (!f) return false;
       try { const a = new Audio(this.base + f); a.play().catch(() => {}); return true; } catch (e) { return false; }
@@ -87,7 +89,7 @@
       if (vib) { const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = 6; lg.gain.value = vib; l.connect(lg).connect(o.frequency); l.start(t); l.stop(t + dur); }
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + 0.05);
+      o.connect(g).connect(this.out()); o.start(t); o.stop(t + dur + 0.05);
     },
     noise(t0, dur, { gain = 0.25, freq = 3000, q = 1, type = 'bandpass' } = {}) {
       const c = this.ctx; if (!c) return;
@@ -96,14 +98,14 @@
       const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), t = c.currentTime + t0;
       s.buffer = b; f.type = type; f.frequency.value = freq; f.Q.value = q;
       g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      s.connect(f).connect(g).connect(c.destination); s.start(t); s.stop(t + dur);
+      s.connect(f).connect(g).connect(this.out()); s.start(t); s.stop(t + dur);
     },
     say(text, { pitch = 1, rate = 1, delay = 0 } = {}) {
       if (this.muted || !('speechSynthesis' in window)) return;
       setTimeout(() => {
         const u = new SpeechSynthesisUtterance(text);
         u.lang = 'pt-PT'; if (this.voice) u.voice = this.voice;
-        u.pitch = pitch; u.rate = rate; u.volume = 1;
+        u.pitch = pitch; u.rate = rate; u.volume = this.vol;
         speechSynthesis.cancel(); speechSynthesis.speak(u);
       }, delay);
     },
@@ -197,8 +199,10 @@
   function connect() {
     if (S.es) S.es.close();
     const es = new EventSource(`/api/${code}/eventos${S.pid ? `?pid=${encodeURIComponent(S.pid)}` : ''}`);
-    S.es = es;
+    S.es = es; S.ultimoSinal = Date.now();
+    es.addEventListener('ping', () => { S.ultimoSinal = Date.now(); });
     es.onmessage = (e) => {
+      S.ultimoSinal = Date.now();
       const st = JSON.parse(e.data);
       S.offset = st.now - Date.now();
       onState(st);
@@ -213,10 +217,25 @@
     };
   }
 
+  // segunda via: se a ligação em tempo real ficar calada (redes com filtros, proxies), o telemóvel pede o estado de 2,5 em 2,5 s
+  setInterval(async () => {
+    if (!code || !S.es || !S.ultimoSinal) return;
+    const calado = Date.now() - S.ultimoSinal > 25000;
+    if (!calado) { S.recurso = false; return; }
+    S.recurso = true;
+    try {
+      const r = await fetch(`/api/${code}/estado${S.pid ? `?pid=${encodeURIComponent(S.pid)}` : ''}`, { cache: 'no-store' });
+      if (r.ok) { const st = await r.json(); if (!S.state || st.now >= S.state.now) { S.offset = st.now - Date.now(); onState(st); } }
+    } catch (e) {}
+    if (Date.now() - (S.religa || 0) > 30000) { S.religa = Date.now(); connect(); S.ultimoSinal = Date.now() - 25000; }   // de vez em quando tenta voltar ao tempo real
+  }, 2500);
+
   function onState(st) {
     const prev = S.state;
     if (S.pid && !st.me) { if (prev && prev.me) toast('Saíste do jogo (quem criou a sala retirou-te). Podes voltar a entrar.'); S.pid = null; LS.set(`dlv:${code}:pid`, ''); }
     S.state = st;
+    Snd.volume(st.distancia ? 0.45 : 1);   // à distância, todos numa videochamada: sons mais baixos para não fazer eco
+    document.documentElement.classList.toggle("em-pausa", !!st.pausa);
     mostrarReacoes(st, !prev);
     if (S.step === 'game') triggerSounds(prev, st);
     render();
@@ -240,11 +259,18 @@
   const barraReacoes = () => `<div class="reacoesbar" role="group" aria-label="Reagir">${REACOES.map((e) => `<button data-act="reagir" data-e="${e}" aria-label="Reagir ${e}">${e}</button>`).join('')}</div>`;
 
   // ---------- controlos de quem criou a sala (⚙️)
+  function pausaHtml(st) {
+    if (!st.pausa) return '';
+    return `<div class="pausacard"><div class="pz">⏸️</div><div class="h2" style="font-size:28px">Jogo em pausa</div>
+      <p style="margin:4px 0 0">O tempo está parado. ${st.me && st.me.host ? 'Carrega em «Continuar» quando estiverem prontos.' : 'Aproveitem para comer, brindar e rir! 🥂'}</p>
+      ${st.me && st.me.host ? '<button class="btn" data-act="continuar" style="margin-top:12px">▶️ Continuar o jogo</button>' : ''}</div>`;
+  }
   function painelHost(st) {
     if (!S.painel || !st.me || !st.me.host) return '';
     const r = st.round;
     return `<div class="card stack painelhost">
       <h3 style="margin:0">⚙️ Controlos de quem criou a sala</h3>
+      ${['question', 'reveal'].includes(st.phase) && !st.pausa ? '<button class="btn" data-act="pausa">⏸️ Pausa (parar o tempo)</button>' : ''}
       ${st.phase === 'question' ? '<button class="btn red small" data-act="saltar">⏭ Saltar esta pergunta</button><p class="small muted" style="margin:12px 0 0">Ninguém ganha pontos e passa-se à seguinte.</p>' : ''}
       <div><b>Retirar um jogador</b> <span class="small muted">(ex.: saiu do jantar)</span>
         <ul class="plist small" style="margin-top:6px">${st.players.filter((p) => p.id !== st.me.id).map((p) => `<li><span>${esc(p.name)}</span><button class="tsel" style="flex:none;width:auto;margin-left:auto" data-act="retirar" data-id="${p.id}" data-nome="${esc(p.name)}">✖ Retirar</button></li>`).join('')}</ul></div>
@@ -443,7 +469,9 @@
           <div class="seg"><button data-act="set-distancia" data-v="0" class="${!s.distancia ? 'on' : ''}">🍽️ Juntos</button><button data-act="set-distancia" data-v="1" class="${s.distancia ? 'on' : ''}">🌍 À distância</button></div>
           <p class="small" style="color:var(--muted);margin:8px 0 0">${s.distancia ? 'À distância, as perguntas de representar (desafios e representações) não entram no jogo. Aconselhamos uma videochamada ao mesmo tempo.' : 'Todos no mesmo sítio: com desafios de representar e palmas.'}</p></div>
         <div><label class="lbl">📷 Foto da sala <span style="font-weight:600;color:var(--muted)">(opcional)</span></label>
-          ${s.foto ? `<div class="fotoprev" style="background-image:url('${s.foto}')"><button class="tsel" data-act="foto-tirar" style="width:auto">✖ Tirar</button></div>` : '<label class="tsel fotobtn" for="foto-in">📷 Escolher foto</label>'}
+          ${s.foto ? `<div class="fotoprev" style="background-image:url('${s.foto}')"><button class="tsel" data-act="foto-tirar" style="width:auto">✖ Remover</button></div>` : ''}
+          <div class="row" style="gap:8px;margin-top:${s.foto ? 8 : 0}px"><label class="tsel fotobtn" for="foto-cam">📸 ${s.foto ? 'Tirar outra' : 'Tirar foto agora'}</label><label class="tsel fotobtn" for="foto-in">🖼️ Galeria</label></div>
+          <input id="foto-cam" type="file" accept="image/*" capture="environment" data-foto="setup" hidden>
           <input id="foto-in" type="file" accept="image/*" data-foto="setup" hidden>
           <p class="small" style="color:var(--muted);margin:8px 0 0">A mesa de Natal, a sala, o escritório… Aparece enquanto as pessoas entram e no pódio — para parecer que estão todos no mesmo sítio, mesmo à distância. É apagada 1 hora depois do fim do jogo.</p></div>
         <div><label class="lbl">🙋 Perguntas personalizadas</label>
@@ -455,9 +483,6 @@
         <div><label class="lbl">⏱️ Duração do jogo</label>
           <div class="seg">${DUR.map(([v, n]) => `<button data-act="set-duracao" data-v="${v}" class="${s.duracao === v ? 'on' : ''}">${n}</button>`).join('')}</div>
           <p class="small" style="color:var(--muted);margin:8px 0 0">Os pontos para vencer são calculados quando o jogo começar, conforme o número de jogadores (ex.: com 10 jogadores — curto 50, médio 75, longo 150 pontos).</p></div>
-        <div><label class="lbl" for="hemail">O teu email <span style="font-weight:600;color:var(--muted)">(opcional)</span></label>
-          <input id="hemail" type="text" inputmode="email" autocomplete="email" placeholder="para receberes o pódio final" value="${esc(s.email)}">
-          <p class="small" style="color:var(--muted);margin:6px 0 0">📧 No fim do jogo enviamos-te o pódio e a classificação completa.</p></div>
         <button class="btn red" data-act="create">Criar sala 🎁</button>
       </div>
       <button class="btn ghost" data-act="back-home">Voltar</button>
@@ -468,9 +493,9 @@
   // meta de pontos nas inscrições (muda conforme entram jogadores)
   function metaHtml(st) {
     const m = st.metas || {}, d = st.duracao || 'medio', nome = (DUR.find((x) => x[0] === d) || DUR[1])[1];
-    return `<div class="card glass center small">🏁 <b>Meta: ${m[d] || st.target} pontos</b> (${nome}, com ${st.players.length} ${st.players.length === 1 ? 'jogador' : 'jogadores'})
+    return `<div class="card glass center small">🏁 <b>${st.metaEquipa ? 'Meta da equipa' : 'Meta'}: ${m[d] || st.target} pontos</b> (${nome}, com ${st.players.length} ${st.players.length === 1 ? 'jogador' : 'jogadores'})
       ${st.me && st.me.host ? `<div class="seg" style="margin-top:8px">${DUR.map(([v, n]) => `<button data-act="duracao" data-v="${v}" class="${d === v ? 'on' : ''}">${n}<br><small>${m[v] || ''} pts</small></button>`).join('')}</div>` : ''}
-      <div style="opacity:.8;margin-top:4px">A meta acompanha o número de jogadores e fica fixa quando o jogo começar.</div></div>`;
+      <div style="opacity:.8;margin-top:4px">${st.metaEquipa ? 'Ganha a primeira equipa a chegar à meta, somando os pontos de todos. ' : ''}A meta acompanha o número de jogadores e fica fixa quando o jogo começar.</div></div>`;
   }
   function screenWelcome() {
     return `<div class="stack fade-in">
@@ -501,6 +526,7 @@
         <li>🤫 <b>Anónimo:</b> cada um só vê se acertou; nas votações ninguém sabe quem votou em quem.</li>
         <li>👉 <b>Votações:</b> toda a gente vota — até em si própria.</li>
         <li>👏 <b>Desafios:</b> tens <b>${st ? st.cfg.palmasPorJogador || 20 : 20} palmas</b> para o jogo todo. Gasta-as bem!</li>
+        <li>🎓 A <b>1.ª pergunta é de treino</b>: não conta pontos, é só para aprender.</li>
         <li>🙈 <b>Passar</b> a pergunta? Pode ser, mas na ronda seguinte não ganhas pontos.</li>
         ${st && st.distancia ? '<li>🌍 <b>Jogo à distância:</b> sem desafios de representar. Usem as reações 😂 😮 👏 ❤️ para se rirem juntos!</li>' : '<li>😂 Na revelação e no pódio, toca nos emojis para reagir — aparecem no ecrã de todos!</li>'}
         ${st && st.pessoais ? '<li>🙋 <b>Perguntas personalizadas:</b> as vossas respostas aparecem no jogo — «Quem disse isto?» (quem escreveu ganha pontos se ninguém o descobrir) e «Qual é a resposta de…?».</li>' : ''}
@@ -509,7 +535,7 @@
       <ul>
         <li>⚡ Acertar: o 1.º ganha ${N} pontos, o 2.º ${N - 1}, o 3.º ${Math.max(1, N - 2)}… Errar: 0.</li>
         <li>👉 1 ponto por voto recebido · 👏 ${st ? st.cfg.pontosPalma : 2} pontos por cada pessoa que te aplaude · 🏅 Prémio: +${st ? st.cfg.bonusPremio : 5}.</li>
-        <li>🏁 Fim aos <b>${st ? st.target : 100} pontos</b> ou quando 2/3 carregarem em «Terminar».</li>
+        <li>🏁 Fim ${st && st.metaEquipa ? 'quando uma equipa chegar aos' : 'aos'} <b>${st ? st.target : 100} pontos</b> ou quando 2/3 carregarem em «Terminar».</li>
       </ul>
     </div>`;
   }
@@ -557,7 +583,7 @@
       ${me.host ? '<p class="center muted small" style="margin-top:2px">⏳ Sem limite de tempo: tu dás início ao jogo quando toda a gente estiver cá.</p>' : ''}
       ${fotoHtml(st, '📸 Estamos todos aqui!')}
       ${st.distancia ? '<div class="card glass center">🌍 <b>Jogo à distância:</b> abram uma videochamada (WhatsApp, Teams, Zoom…) para se verem e ouvirem as gargalhadas! Neste modo não há desafios de representar.</div>' : ''}
-      ${me.host ? `<div class="row" style="justify-content:center;gap:8px"><label class="tsel" for="foto-in-lobby" style="flex:none;width:auto;cursor:pointer">📷 ${st.foto ? 'Trocar a foto da sala' : 'Pôr uma foto da sala'}</label>${st.foto ? '<button class="tsel" style="flex:none;width:auto" data-act="foto-sala-tirar">✖ Tirar</button>' : ''}<input id="foto-in-lobby" type="file" accept="image/*" data-foto="sala" hidden></div>` : ''}
+      ${me.host ? `<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><span class="small" style="width:100%;text-align:center">📷 ${st.foto ? 'Trocar a foto da sala:' : 'Pôr uma foto da sala:'}</span><label class="tsel" for="foto-cam-lobby" style="flex:none;width:auto;cursor:pointer">📸 Tirar agora</label><label class="tsel" for="foto-in-lobby" style="flex:none;width:auto;cursor:pointer">🖼️ Galeria</label>${st.foto ? '<button class="tsel" style="flex:none;width:auto" data-act="foto-sala-tirar">✖ Remover</button>' : ''}<input id="foto-cam-lobby" type="file" accept="image/*" capture="environment" data-foto="sala" hidden><input id="foto-in-lobby" type="file" accept="image/*" data-foto="sala" hidden></div>` : ''}
       ${pessoaisCard(st)}
       ${metaHtml(st)}
       ${me.host ? `<details class="card glass small"><summary style="cursor:pointer;font-weight:800">🎨 Cores do jogo: ${esc((TEMAS_CORES[st.cores] || TEMAS_CORES.natal).nome)}</summary>${coresBotoes(st.cores, 'cores')}</details>` : ''}
@@ -701,6 +727,8 @@
       <div class="qtext">${esc(q.texto)}</div>
       ${timerHtml(r.deadline, total)}
       ${pen}
+      ${pausaHtml(st)}
+      ${r.treino ? '<div class="treino">🎓 <b>Ronda de treino</b> — esta não conta pontos. Experimenta à vontade!</div>' : ''}
       ${st.avisoSalto ? '<div class="mailnote" style="margin-bottom:10px">⏭ A pergunta anterior foi saltada por quem criou a sala.</div>' : ''}
       <div class="rolebanner">${banner}</div>
       ${body}
@@ -769,6 +797,8 @@
       ${topbar(st)}
       <div class="qtext" style="font-size:20px;opacity:.85;margin:0">${esc(q.texto)}</div>
       <div class="bigbanner">${head}</div>
+      ${pausaHtml(st)}
+      ${r.treino ? '<div class="treino">🎓 Foi só treino — os pontos a sério começam agora! 💪</div>' : ''}
       ${main}
       ${barraReacoes()}
       <div class="spacer"></div>
@@ -834,23 +864,107 @@
       ${f.titles.length ? `<div class="card"><h3>🎖️ Títulos da noite</h3><div class="titles">${f.titles.map((t) => `<div class="titlecard"><span class="ic">${t.icon}</span><div><b>${esc(t.title)}</b>${esc(t.name)} <small>· ${esc(t.why)}</small></div></div>`).join('')}</div></div>` : ''}
       ${f.teams ? `<div class="card"><h3>📋 Classificação individual</h3><ul class="glist rank">${R.map((x) => `<li class="${x.pid === me.id ? 'me' : ''}"><span class="nm">${x.pos}.º ${esc(x.name)}${x.pid === me.id ? ' (tu)' : ''}</span><span class="ch"><b>${x.score} pts</b></span></li>`).join('')}</ul></div>` : ''}
       ${R.length > 3 && !f.teams ? `<div class="card"><h3>💪 Fora do pódio… por agora!</h3><ul class="glist rank fora">${R.slice(3).map((x) => `<li class="${x.pid === me.id ? 'me' : ''}"><div><span class="nm">${x.pos}.º ${esc(x.name)}${x.pid === me.id ? ' (tu)' : ''}</span><small>${esc(x.msg || '')}</small></div><span class="ch"><b>${x.score} pts</b></span></li>`).join('')}</ul></div>` : ''}
+      ${guardarSection(st)}
       ${shareSection(st)}
-      ${emailNote(st)}
       ${me.host ? '<button class="btn red" data-act="restart">Jogar outra vez 🔁</button>' : '<p class="center muted">Obrigado por jogarem! 🎄 Boas Festas!</p>'}
       <button class="btn ghost" data-act="new-game">Criar um jogo novo</button>
       <p class="credit">«Diz lá a verdade!» · jogo criado por ${AUTORA}</p>
     </div>`;
   }
 
-  function emailNote(st) {
-    const e = st.email; if (!e) return '';
-    const msg = {
-      'a-enviar': `📧 A enviar os resultados para ${esc(e.para)}…`,
-      enviado: `📧 Resultados enviados para ${esc(e.para)} ✅`,
-      'sem-config': '📧 O envio de email ainda não está configurado no servidor — os resultados ficaram guardados no registo.',
-      erro: '📧 Não foi possível enviar o email — os resultados ficaram guardados no registo do servidor.',
-    }[e.status];
-    return msg ? `<div class="mailnote">${msg}</div>` : '';
+  // ---------- guardar os resultados no telemóvel (substitui o envio por email)
+  function guardarSection(st) {
+    return `<div class="card stack center">
+      <h3>📥 Guarda os resultados</h3>
+      <p class="small" style="color:var(--muted);margin:0">Cada um pode guardar no seu telemóvel o pódio e a classificação completa${st.final.teams ? ' (com as equipas)' : ''}, com os títulos e os melhores momentos da noite.</p>
+      <div class="avisoguardar">⏳ <b>Guarda já!</b> Daqui a algumas horas a sala deixa de existir e os resultados desaparecem.</div>
+      <div class="sharegrid">
+        <button class="btn" data-act="share-dl">🏆 Pódio</button>
+        <button class="btn" data-act="class-dl">📋 Classificação completa</button>
+      </div>
+    </div>`;
+  }
+  // imagem comprida com todas as posições (e as equipas), desenhada no próprio telemóvel
+  async function drawClassificacao(st) {
+    try { await Promise.all([document.fonts.load('80px "Lilita One"'), document.fonts.load('900 40px Nunito')]); } catch (e) {}
+    const f = st.final, R = f.ranking, E = f.teams, me = st.me.id;
+    const LH = 78, W = 1080;
+    const linhasEq = E ? E.reduce((s, t) => s + 1 + Math.ceil((t.membros || []).length / 2), 0) : 0;
+    const extras = (f.titles || []).length + (f.momentos || []).length;
+    const H = 430 + (E ? 140 + linhasEq * 62 + E.length * 70 : 0) + 120 + R.length * LH + 300 + (extras ? 260 + extras * 190 : 0);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'), T = '"Lilita One", "Arial Black", sans-serif', F = 'Nunito, Arial, sans-serif';
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, corVar('--pine-2')); bg.addColorStop(1, corVar('--pine-3'));
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    const txt = (s, x, y, font, color, al = 'center') => { g.font = font; g.textAlign = al; g.fillStyle = color; g.fillText(s, x, y); };
+    const fit = (s, max, size, fam) => { const m = fam.match(/^(\d+) (.*)$/), fo = (z) => (m ? `${m[1]} ${z}px ${m[2]}` : `${z}px ${fam}`); let z = size; g.font = fo(z); while (g.measureText(s).width > max && z > 18) { z -= 2; g.font = fo(z); } return fo(z); };
+    g.save(); g.translate(W / 2, 140); g.rotate(-0.03); txt('DIZ LÁ A VERDADE!', 0, 0, `100px ${T}`, corVar('--gold')); g.restore();
+    const data = new Date().toLocaleDateString('pt-PT', { day: 'numeric', month: 'long', year: 'numeric' });
+    txt(`Resultados · ${data}`, W / 2, 230, `900 44px ${F}`, '#fff7e8');
+    txt(`${R.length} jogadores${E ? ` · ${E.length} equipas` : ''} · sala ${code}`, W / 2, 290, `700 34px ${F}`, 'rgba(255,247,232,.75)');
+    const med = (p) => ['🥇', '🥈', '🥉'][p - 1] || `${p}.º`;
+    let y = 380;
+    if (E) {
+      txt('👥 Equipas', 80, y, `56px ${T}`, corVar('--gold'), 'left'); y += 50;
+      for (const t of E) {
+        g.fillStyle = 'rgba(255,247,232,.1)'; rrect(g, 60, y, W - 120, 100 + Math.ceil((t.membros || []).length / 2) * 62, 24);
+        txt(`${med(t.pos)}  ${t.name}`, 90, y + 54, fit(`${med(t.pos)}  ${t.name}`, 700, 46, T), '#fff7e8', 'left');
+        txt(`${t.total} pts`, W - 90, y + 54, `900 42px ${F}`, corVar('--gold'), 'right');
+        (t.membros || []).forEach((m, i) => {
+          const x = i % 2 ? W / 2 + 10 : 100, yy = y + 120 + Math.floor(i / 2) * 62;
+          txt(`${m.name}${m.pid === me ? ' (eu)' : ''} · ${m.score}`, x, yy, fit(`${m.name} · ${m.score}`, W / 2 - 140, 36, F), m.pid === me ? corVar('--gold') : 'rgba(255,247,232,.9)', 'left');
+        });
+        y += 100 + Math.ceil((t.membros || []).length / 2) * 62 + 30;
+      }
+      y += 30;
+    }
+    txt(E ? '📋 Classificação individual' : '📋 Classificação', 80, y, `56px ${T}`, corVar('--gold'), 'left'); y += 40;
+    for (const x of R) {
+      const eu = x.pid === me;
+      g.fillStyle = eu ? corVar('--gold') : x.pos <= 3 ? 'rgba(255,247,232,.16)' : 'rgba(255,247,232,.07)'; rrect(g, 60, y, W - 120, LH - 12, 20);
+      const cor = eu ? '#2b1a12' : '#fff7e8';
+      txt(med(x.pos), 120, y + 49, `900 40px ${F}`, cor);
+      const nome = `${x.name}${eu ? ' (eu)' : ''}`;
+      txt(nome, 190, y + 49, fit(nome, 640, 42, F.replace('Nunito', '900 Nunito')), cor, 'left');
+      txt(`${x.score} pts`, W - 90, y + 49, `900 40px ${F}`, eu ? '#2b1a12' : corVar('--gold'), 'right');
+      y += LH;
+    }
+    // quebra um texto em linhas que cabem na largura
+    const linhas = (s, max, font) => { g.font = font; const out = []; let l = ''; for (const w of String(s).split(' ')) { const t = l ? l + ' ' + w : w; if (g.measureText(t).width > max && l) { out.push(l); l = w; } else l = t; } if (l) out.push(l); return out; };
+    const blocos = (titulo, itens) => {
+      if (!itens.length) return;
+      y += 60; txt(titulo, 80, y, `56px ${T}`, corVar('--gold'), 'left'); y += 30;
+      for (const it of itens) {
+        const corpo = linhas(it.texto, W - 290, `600 32px ${F}`);
+        const alt = 74 + corpo.length * 42;
+        g.fillStyle = 'rgba(255,247,232,.08)'; rrect(g, 60, y, W - 120, alt, 22);
+        txt(it.icon, 120, y + 66, `54px ${F}`, '#fff');
+        txt(it.titulo, 180, y + 50, fit(it.titulo, W - 290, 38, F.replace('Nunito', '900 Nunito')), '#fff7e8', 'left');
+        corpo.forEach((l, i) => txt(l, 180, y + 94 + i * 42, `600 32px ${F}`, 'rgba(255,247,232,.85)', 'left'));
+        y += alt + 16;
+      }
+    };
+    blocos('🎖️ Títulos da noite', (f.titles || []).map((t) => ({ icon: t.icon, titulo: `${t.title}: ${t.name}`, texto: t.why })));
+    blocos('✨ Melhores momentos', (f.momentos || []).map((m) => ({ icon: m.icon, titulo: m.titulo, texto: m.texto })));
+    txt('Joga também com os teus amigos! 🎄', W / 2, y + 90, `900 42px ${F}`, '#fff7e8');
+    txt(location.host, W / 2, y + 145, `900 36px ${F}`, corVar('--gold'));
+    txt(`Um jogo criado por ${AUTORA}`, W / 2, y + 195, `600 26px ${F}`, 'rgba(255,247,232,.7)');
+    // corta a imagem à medida do que foi desenhado
+    const H2 = Math.min(H, y + 240), c2 = document.createElement('canvas'); c2.width = W; c2.height = H2;
+    c2.getContext('2d').drawImage(c, 0, 0);
+    return new Promise((ok, ko) => c2.toBlob((b) => (b ? ok(b) : ko(new Error('imagem'))), 'image/png'));
+  }
+  async function guardarClassificacao() {
+    track('partilhar', { onde: 'classificacao' });
+    toast('A preparar a classificação… 🎨');
+    try {
+      const blob = await drawClassificacao(S.state);
+      const file = new File([blob], `diz-la-a-verdade-classificacao-${code}.png`, { type: 'image/png' });
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast('Classificação guardada! 📋');
+    } catch (e) { toast('Não foi possível preparar a imagem 😕'); }
   }
 
   function shareSection(st) {
@@ -859,15 +973,16 @@
     return `<div class="card stack">
       <h3>📣 Partilha o teu resultado!</h3>
       ${S.share && S.share.url ? `<img class="shareprev" src="${S.share.url}" alt="Imagem do pódio para partilhar">` : '<p class="center" style="color:var(--muted);margin:0">A preparar a imagem… 🎨</p>'}
-      <button class="btn ig" data-act="insta-resultado">📸 Partilhar no Instagram</button>
-      <button class="btn red" data-act="share-img">📲 Partilhar imagem</button>
-      <div class="sharegrid">
-        <button class="btn wa" data-act="share-wa">WhatsApp</button>
-        <button class="btn fb" data-act="share-fb">Facebook</button>
-        <button class="btn line" data-act="share-x">X / Twitter</button>
-        <button class="btn line" data-act="share-dl">⬇️ Guardar</button>
+      <div class="redes">
+        <button class="btn ig" data-act="rede" data-v="instagram"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.3" cy="6.7" r="1" fill="currentColor" stroke="none"/></svg>Instagram</button>
+        <button class="btn tt" data-act="rede" data-v="tiktok"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5"/><path d="M14 3c.4 2.8 2.2 4.6 5 5"/></svg>TikTok</button>
+        <button class="btn wa" data-act="rede" data-v="whatsapp"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/><path d="M9 9.5c.3 2.2 2.3 4.2 4.5 4.5l1.2-1.2 1.8.9-.4 1.6c-3.6.4-8-4-7.6-7.6l1.6-.4.9 1.8z"/></svg>WhatsApp</button>
+        <button class="btn fb" data-act="rede" data-v="facebook"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 3h-2.5A3.5 3.5 0 0 0 9 6.5V10H6.5v3.5H9V21h3.5v-7.5H15l.5-3.5h-3V7a1 1 0 0 1 1-1H15z"/></svg>Facebook</button>
+        <button class="btn li" data-act="rede" data-v="linkedin"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10.5V17M8 7.5v.01M12 17v-6.5M12 13.5c0-1.7 1-3 2.5-3s2 1 2 2.8V17"/></svg>LinkedIn</button>
+        <button class="btn xx" data-act="rede" data-v="x"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4l16 16M20 4L4 20"/></svg>X</button>
       </div>
-      <p class="small" style="color:var(--muted);margin:0">📸 No Instagram: escolhe «História» ou «Publicação». A legenda com as hashtags fica copiada — é só colar!</p>
+      <button class="btn line" data-act="share-img">📲 Outras apps</button>
+      <p class="small" style="color:var(--muted);margin:0">No telemóvel, a imagem do pódio vai com a publicação e o texto com as hashtags fica copiado: se a rede não o puser sozinha, é só colar.</p>
     </div>`;
   }
 
@@ -1005,6 +1120,49 @@
     S.story = { key, blob: null };
     drawStory('resultado', st).then((b) => { if (S.story.key === key) S.story.blob = b; }).catch(() => {});
   }
+  // ---------- partilhar o pódio numa rede social
+  // As redes não deixam um site enviar-lhes imagens diretamente: no telemóvel usa-se o menu de partilha
+  // (com a imagem); no computador abre-se a página de partilha da rede (só com o link) ou guarda-se a imagem.
+  function legendaRede(rede, st) {
+    const { text, site } = shareText(st);
+    const eu = st.final.teams ? minhaLinha(st) : st.final.ranking.find((x) => x.pid === st.me.id);
+    if (rede === 'linkedin') return `🎄 No nosso jantar jogámos «Diz lá a verdade!», um jogo português em que cada um joga no seu telemóvel e se descobre quem conhece melhor quem${eu ? (eu.pos === 1 ? ' — e ganhámos! 🏆' : '') : ''}. Ótimo para pôr uma equipa a rir e a conhecer-se melhor. Experimentem: ${site}\n\n#TeamBuilding #JantarDeNatal #DizLaAVerdade`;
+    if (rede === 'x') return `${text} #DizLaAVerdade #JantarDeNatal`;
+    if (rede === 'instagram' || rede === 'tiktok') return `${text} ${HASHTAGS}`;
+    return text;
+  }
+  const REDES = {
+    instagram: { nome: 'Instagram', vertical: true },
+    tiktok: { nome: 'TikTok', vertical: true },
+    whatsapp: { nome: 'WhatsApp', web: (t, u) => `https://wa.me/?text=${encodeURIComponent(t)}` },
+    facebook: { nome: 'Facebook', web: (t, u) => `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(u)}` },
+    linkedin: { nome: 'LinkedIn', web: (t, u) => `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(u)}` },
+    x: { nome: 'X', web: (t, u) => `https://twitter.com/intent/tweet?text=${encodeURIComponent(t)}` },
+  };
+  async function partilharRede(rede) {
+    const R = REDES[rede]; if (!R) return;
+    track('partilhar', { onde: rede });
+    const st = S.state, legenda = legendaRede(rede, st), { site } = shareText(st);
+    try { if (navigator.clipboard) navigator.clipboard.writeText(legenda).catch(() => {}); } catch (e) {}
+    const blob = R.vertical ? S.story && S.story.blob : S.share && S.share.blob;
+    const file = blob && new File([blob], R.vertical ? 'diz-la-a-verdade-historia.png' : 'diz-la-a-verdade-podio.png', { type: 'image/png' });
+    const movel = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (file && movel && navigator.canShare && navigator.canShare({ files: [file] })) {
+      toast(`Escolhe «${R.nome}» no menu 👇 A legenda já está copiada.`);
+      try { await navigator.share(R.vertical ? { files: [file] } : { files: [file], text: legenda }); } catch (e) {}
+      return;
+    }
+    if (!blob && R.vertical) return toast('A imagem ainda está a ser preparada… tenta daqui a um segundo 🎨');
+    if (R.web) {   // computador: a página de partilha da rede (com o link e o texto)
+      window.open(R.web(legenda, site), '_blank', 'noopener');
+      return toast(`A abrir o ${R.nome}… A legenda está copiada. Para publicar a imagem do pódio, guarda-a em «🏆 Pódio».`);
+    }
+    // Instagram e TikTok no computador: guarda a imagem e explica
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`📸 Imagem guardada e legenda copiada! Abre o ${R.nome} no telemóvel e publica a imagem.`);
+  }
   function shareInsta(kind) {
     track('instagram', { tipo: kind });
     const st = S.state;
@@ -1112,8 +1270,22 @@
   const corVar = (k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
   const coresBotoes = (sel, act) => `<div class="temascores">${Object.entries(TEMAS_CORES).map(([id, t]) => `<button class="tcor ${sel === id ? 'on' : ''}" data-act="${act}" data-v="${id}"><i>${['fundo', 'red', 'gold', 'cream'].map((k) => `<b style="background:${t.c[k]}"></b>`).join('')}</i>${t.ano ? '🥂 ' : ''}${esc(t.nome)}</button>`).join('')}</div>`;
 
+  // botões sempre visíveis: «Aa» (letra maior) e 🔊/🔇 (som)
+  function ferramentas() {
+    let f = document.getElementById('ferramentas');
+    if (!f) { f = document.createElement('div'); f.id = 'ferramentas'; document.body.appendChild(f);
+      f.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
+        if (b.dataset.f === 'letra') { const on = !document.documentElement.classList.contains('letra-grande'); document.documentElement.classList.toggle('letra-grande', on); LS.set('dlv:letra', on ? '1' : '0'); }
+        if (b.dataset.f === 'som') { Snd.muted = !Snd.muted; LS.set('dlv:mute', Snd.muted ? '1' : '0'); if (Snd.muted && 'speechSynthesis' in window) speechSynthesis.cancel(); toast(Snd.muted ? '🔇 Som desligado' : '🔊 Som ligado'); }
+        ferramentas(); }); }
+    const grande = document.documentElement.classList.contains('letra-grande');
+    f.innerHTML = `<button data-f="letra" class="${grande ? 'on' : ''}" aria-label="${grande ? 'Letra normal' : 'Letra maior'}" title="Letra maior">Aa</button><button data-f="som" aria-label="${Snd.muted ? 'Ligar o som' : 'Desligar o som'}" title="Som">${Snd.muted ? '🔇' : '🔊'}</button>`;
+  }
+  if (LS.get('dlv:letra') === '1') document.documentElement.classList.add('letra-grande');
+
   function render(force) {
     aplicarCores(temaDe());
+    ferramentas();
     const html = build();
     const st = S.state, r = st && st.round;
     document.body.className = (S.step === 'game' && st && st.me && r && ['question', 'reveal'].includes(st.phase)) ? (r.isFocus ? 'role-focus' : 'role-guess') : '';   // (o tema de cores fica no <html>)
@@ -1135,6 +1307,7 @@
 
   function tick() {
     const t = srvNow();
+    if (S.state && S.state.pausa) return;   // em pausa, os relógios ficam parados
     document.querySelectorAll('[data-deadline]').forEach((el) => {
       const left = +el.dataset.deadline - t, total = +el.dataset.total;
       el.style.width = `${Math.max(0, Math.min(100, left / total * 100))}%`;
@@ -1191,6 +1364,8 @@
       case 'set-pessoais': S.setup.pessoais = b.dataset.v === '1'; return render();
       case 'set-distancia': S.setup.distancia = b.dataset.v === '1'; return render();
       case 'painel': S.painel = !S.painel; return render(true);
+      case 'pausa': S.painel = false; return act('pausa');
+      case 'continuar': return act('continuar');
       case 'saltar': if (!confirm('Saltar esta pergunta? Ninguém ganha pontos.')) return; S.painel = false; return act('saltar');
       case 'retirar': if (!confirm(`Retirar ${b.dataset.nome} do jogo?`)) return; return act('retirar', { target: b.dataset.id });
       case 'reagir': if (!S.reagiu) { S.reagiu = true; track('reagiu'); } if (navigator.vibrate) navigator.vibrate(15); return act('reacao', { e: b.dataset.e });
@@ -1218,8 +1393,6 @@
       case 'create':
         try {
           if (!S.setup.temas.length) return toast('Escolhe pelo menos um tema 🎯');
-          S.setup.email = ($('#hemail').value || '').trim();
-          if (S.setup.email) LS.set('dlv:email', S.setup.email);
           const { foto, ...dados } = S.setup;
           const j = await api('criar', dados);
           track('sala-criada', { modo: dados.mode, temas: dados.temas.length, distancia: !!dados.distancia, pessoais: !!dados.pessoais, cores: dados.cores, duracao: dados.duracao, foto: !!foto });
@@ -1291,7 +1464,9 @@
       case 'share-fb': return doShare('fb');
       case 'share-x': return doShare('x');
       case 'share-dl': return doShare('dl');
+      case 'class-dl': return guardarClassificacao();
       case 'insta-resultado': return shareInsta('resultado');
+      case 'rede': return partilharRede(b.dataset.v);
       case 'insta-convite': return shareInsta('convite');
       default: return;
     }

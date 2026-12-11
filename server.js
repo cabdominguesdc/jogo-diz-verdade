@@ -149,6 +149,22 @@ function metas(n) {
   return { curto, medio, longo };
 }
 const DURACOES = ['curto', 'medio', 'longo'];
+// jogo por equipas: a meta é da equipa = meta individual × tamanho da maior equipa ÷ 2
+function metasSala(room) {
+  const n = room.players.length, m = metas(n);
+  if (room.mode !== 'equipas') return m;
+  const tam = Math.max(1, Math.ceil(n / Math.min(room.nTeams, Math.max(1, n))));
+  return { curto: r5(Math.max(m.curto * tam / 2, m.curto)), medio: r5(Math.max(m.medio * tam / 2, m.medio)), longo: r5(Math.max(m.longo * tam / 2, m.longo)) };
+}
+// pontos de cada equipa (com o bónus para as equipas mais pequenas), usados na meta e no pódio
+function totaisEquipas(room) {
+  if (room.mode !== 'equipas' || !room.teams) return [];
+  const sizes = room.teams.map((_, i) => room.players.filter((p) => p.team === i).length), maxSize = Math.max(...sizes);
+  return room.teams.map((name, i) => {
+    const base = room.players.filter((p) => p.team === i).reduce((s, p) => s + p.score, 0), factor = sizes[i] ? maxSize / sizes[i] : 1;
+    return { i, name, size: sizes[i], base, total: Math.round(base * factor) };
+  });
+}
 
 function createRoom({ mode, nTeams, target, email, tema, temas, pessoais, distancia, duracao, cores }) {
   email = String(email || '').trim().slice(0, 120);
@@ -216,9 +232,9 @@ function assignLateTeam(room, p) {
 }
 
 function startGame(room) {
-  room.target = metas(room.players.length)[room.duracao || 'medio'];   // fixo a partir daqui (quem chega atrasado não muda a meta)
-  if (process.env.DLV_META) room.target = Number(process.env.DLV_META);   // só para testes
   if (room.mode === 'equipas') assignTeams(room);
+  room.target = metasSala(room)[room.duracao || 'medio'];   // fixo a partir daqui (quem chega atrasado não muda a meta)
+  if (process.env.DLV_META) room.target = Number(process.env.DLV_META);   // só para testes
   room.phase = 'intro';
   room.introStart = now();
   room.introEnd = now() + (room.players.length * 1300) + 4500;
@@ -228,11 +244,17 @@ function startGame(room) {
 // quem passou a pergunta anterior não ganha pontos nesta ronda (nem votos, nem palmas)
 function addPoints(room, p, n) {
   if (!p || !n) return;
+  if (room.round && room.round.treino) return;   // ronda de treino: não conta pontos
   if (room.round && room.round.penalizedId === p.id) return;
   p.score += n;
 }
 
 // ---------------------------------------------------------------- rondas
+function perguntaTreino(room) {   // uma pergunta de escolha múltipla dos temas escolhidos, para aprender a jogar
+  const l = PERGUNTAS.filter((q) => q.tipo === 'escolha' && temNoTema(room, q) && !room.used.has(q.id) && !q.rep && !q.alvo);
+  if (!l.length || FORCAR.length) return nextQuestion(room);
+  const q = pick(l); room.used.add(q.id); return q;
+}
 function nextQuestion(room) {
   const doTema = (q) => temNoTema(room, q) && !(room.distancia && q.tipo === 'desafio');   // à distância não há desafios de representar
   const remaining = PERGUNTAS.filter((q) => doTema(q) && !room.used.has(q.id));
@@ -255,8 +277,9 @@ function startRound(room) {
     const p = room.players[(room.turn + k) % room.players.length];
     if (isConnected(room, p)) { focus = p; room.turn = (room.turn + k) % room.players.length; break; }
   }
-  const pessoal = room.pessoais && (room.roundNo + 1) % CFG.pessoaisCada === 0 ? rondaPessoal(room, focus) : null;
-  const q = pessoal ? pessoal.q : nextQuestion(room);
+  const treino = room.roundNo === 0 && room.treino !== false && !FORCAR.length;   // (nos testes com ordem forçada não há treino)   // 1.ª pergunta = ronda de treino (não conta pontos)
+  const pessoal = !treino && room.pessoais && (room.roundNo + 1) % CFG.pessoaisCada === 0 ? rondaPessoal(room, focus) : null;
+  const q = pessoal ? pessoal.q : treino ? perguntaTreino(room) : nextQuestion(room);
   if (!q) return goWinner(room, 'perguntas');
   room.roundNo++;
   // depois de um desafio de palmas (ou de uma representação), 5 s de pausa: quem ainda estiver a bater palmas
@@ -271,6 +294,7 @@ function startRound(room) {
     revealAt: 0, result: null, passed: false,
     penalizedId: room.penalty && room.penalty.round === room.roundNo ? room.penalty.pid : null,
   };
+  if (treino) { r.treino = true; r.semVez = true; }   // quem tem a vez volta a jogar a sério a seguir
   if (pessoal) Object.assign(r, pessoal.r);
   else if (q.tipo === 'escolha') r.options = shuffle(q.opcoes).slice(0, CFG.maxOpcoes);
   if (q.tipo === 'simnao') r.options = ['Sim', 'Não'];
@@ -421,7 +445,7 @@ function reveal(room) {
 // ---------------------------------------------------------------- melhores momentos da noite
 const tituloOpt = (o) => { const i = String(o).indexOf(' — '); return (i < 0 ? String(o) : String(o).slice(0, i)).trim(); };
 function guardarMomento(room, r, res) {
-  if (res.passou) return;
+  if (res.passou || r.treino) return;
   const q = r.q, foco = byId(room, r.focusId), nome = (id) => (byId(room, id) || {}).name;
   const h = room.historico || (room.historico = []);
   if (q.pessoal === 'quem') { if (!res.semResposta) h.push({ tipo: 'quem', autor: res.autor && res.autor.name, resposta: q.resposta, enganados: res.enganados || 0, total: (res.guesses || []).length }); }
@@ -456,7 +480,7 @@ function nextRound(room) {
     const p = byId(room, r.performerId);
     if (p) { addPoints(room, p, r.repPalmas.size * CFG.pontosPalmaRep); p.stats.palmas += r.repPalmas.size; }
   }
-  if (room.players.some((p) => p.score >= room.target)) return goWinner(room, 'pontos');
+  if (room.mode === 'equipas' ? totaisEquipas(room).some((t) => t.total >= room.target) : room.players.some((p) => p.score >= room.target)) return goWinner(room, 'pontos');
   if (!(r && r.semVez)) room.turn = (room.turn + 1) % room.players.length;   // «Quem disse isto?» não gasta a vez de ninguém
   startRound(room);
 }
@@ -489,13 +513,9 @@ function buildFinal(room) {
 
   let teams = null;
   if (room.mode === 'equipas' && room.teams) {
-    const sizes = room.teams.map((_, i) => room.players.filter((p) => p.team === i).length);
-    const maxSize = Math.max(...sizes);
-    teams = room.teams.map((name, i) => {
-      const base = room.players.filter((p) => p.team === i).reduce((s, p) => s + p.score, 0);
-      const factor = sizes[i] ? maxSize / sizes[i] : 1;           // bónus para equipas mais pequenas
+    teams = totaisEquipas(room).map(({ i, name, size, base, total }) => {   // bónus para equipas mais pequenas
       const membros = room.players.filter((p) => p.team === i).sort((a, b) => b.score - a.score).map((p) => ({ pid: p.id, name: p.name, score: p.score }));
-      return { name, size: sizes[i], base, bonus: Math.round(base * factor) - base, total: Math.round(base * factor), membros };
+      return { name, size, base, bonus: total - base, total, membros };
     }).sort((a, b) => b.total - a.total);
     teams.forEach((t, i) => { t.pos = i > 0 && t.total === teams[i - 1].total ? teams[i - 1].pos : i + 1; });   // empates: mesmo lugar
   }
@@ -536,6 +556,7 @@ function act(room, pid, a) {
   const me = byId(room, pid);
   if (!me) throw new Error('Jogador desconhecido.');
   const r = room.round;
+  if (room.pausa && !['continuar', 'reacao', 'end', 'pessoal', 'retirar'].includes(a.type)) return;   // em pausa ninguém joga
   switch (a.type) {
     case 'start':
       if (room.phase !== 'lobby' || !canLead(room, pid)) return;
@@ -562,6 +583,17 @@ function act(room, pid, a) {
     case 'cores': {   // quem criou a sala muda as cores nas inscrições
       if (!canLead(room, pid) || room.phase !== 'lobby' || !CORES_IDS.includes(a.v)) return;
       room.cores = a.v; break;
+    }
+    case 'pausa': {   // quem criou a sala para o jogo (chegou a comida, um brinde…)
+      if (!canLead(room, pid) || room.pausa || !['question', 'reveal'].includes(room.phase)) return;
+      room.pausa = { desde: now() }; break;
+    }
+    case 'continuar': {
+      if (!canLead(room, pid) || !room.pausa) return;
+      const d = now() - room.pausa.desde; room.pausa = null;
+      if (room.phase === 'intro') { room.introStart += d; room.introEnd += d; }
+      if (r) for (const k of ['deadline', 'bloqueioAte', 'revealAt']) if (r[k]) r[k] += d;   // o tempo continua onde parou
+      break;
     }
     case 'saltar': {   // quem criou a sala salta a pergunta (ninguém ganha pontos)
       if (!canLead(room, pid) || room.phase !== 'question') return;
@@ -650,7 +682,8 @@ setInterval(() => {
   const t = now();
   for (const room of rooms.values()) {
     let changed = false;
-    if (room.phase === 'intro' && t >= room.introEnd) { startRound(room); changed = true; }
+    if (room.pausa) { /* jogo em pausa: o tempo não conta */ }
+    else if (room.phase === 'intro' && t >= room.introEnd) { startRound(room); changed = true; }
     else if (room.phase === 'question' && t >= room.round.deadline) { reveal(room); changed = true; }
     else if (room.phase === 'question') { maybeReveal(room); if (room.phase !== 'question') changed = true; }
     else if (room.phase === 'winner' && t >= room.winnerUntil) { room.phase = 'final'; finishGame(room); changed = true; }
@@ -669,7 +702,7 @@ function view(room, pid) {
   const me = pid ? byId(room, pid) : null;
   const pub = (p) => p && ({ id: p.id, name: p.name, team: p.team, on: isConnected(room, p) });
   const v = {
-    now: now(), code: room.code, phase: room.phase, mode: room.mode, target: room.phase === 'lobby' ? metas(room.players.length)[room.duracao || 'medio'] : room.target,
+    now: now(), code: room.code, phase: room.phase, mode: room.mode, target: room.phase === 'lobby' ? metasSala(room)[room.duracao || 'medio'] : room.target, metaEquipa: room.mode === 'equipas',
     tema: resumoTemas(room),
     teams: room.teams || null,
     me: me ? { id: me.id, name: me.name, team: me.team, host: me.id === room.hostId || canLead(room, me.id), palmas: me.palmasRestantes ?? CFG.palmasPorJogador } : null,
@@ -682,7 +715,8 @@ function view(room, pid) {
     autora: AUTORA,
     foto: room.foto ? room.foto.v : null,
     distancia: !!room.distancia,
-    duracao: room.duracao || 'medio', metas: metas(room.players.length), cores: room.cores || 'natal',
+    pausa: !!room.pausa,
+    duracao: room.duracao || 'medio', metas: metasSala(room), cores: room.cores || 'natal',
     reacoes: (room.reacoes || []).filter((x) => now() - x.t < 4000).map((x) => ({ id: x.id, e: x.e })),
     avisoSalto: room.round && room.avisoSalto === room.round.n - 1 ? true : false,
     pessoais: room.pessoais ? {
@@ -698,7 +732,7 @@ function view(room, pid) {
     const q = r.q, alvo = byId(room, r.alvoId);
     const isFocus = me && me.id === r.focusId && q.pessoal !== 'quem';
     v.round = {
-      n: r.n, deadline: r.deadline, revealAt: r.revealAt, bloqueioAte: r.bloqueioAte || 0,
+      n: r.n, deadline: r.deadline, revealAt: r.revealAt, bloqueioAte: r.bloqueioAte || 0, treino: !!r.treino,
       q: {
         id: q.id, cat: q.cat, catNome: q.pessoal ? (q.pessoal === 'quem' ? 'Quem disse isto?' : 'Pergunta personalizada') : CATEGORIAS[q.cat].nome, catEmoji: q.pessoal ? '🙋' : CATEGORIAS[q.cat].emoji, tipo: q.tipo,
         pessoal: q.pessoal || null, curta: q.curta || null, pergunta: q.pergunta || null, resposta: q.resposta || null,
@@ -821,6 +855,13 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': `image/${room.foto.tipo}`, 'Cache-Control': 'private, max-age=3600' });
       return res.end(Buffer.from(room.foto.b64, 'base64'));
     }
+    // GET /api/SALA/estado?pid=… — segunda via: quando a ligação em tempo real falha (redes com filtros), o telemóvel pede o estado
+    if (parts[2] === 'estado' && req.method === 'GET') {
+      const pid = url.searchParams.get('pid');
+      const valid = pid && byId(room, pid) ? pid : null;
+      if (valid) visto(room, valid);
+      return json(res, 200, view(room, valid));
+    }
     // GET /api/SALA/existe
     if (parts[2] === 'existe') return json(res, 200, { ok: true, phase: room.phase, cores: room.cores || 'natal' });
 
@@ -833,7 +874,7 @@ const server = http.createServer(async (req, res) => {
       room.clients.set(res, { pid: valid });
       visto(room, valid);
       broadcast(room);
-      const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch (_) {} }, 20000);
+      const ping = setInterval(() => { try { res.write('event: ping\ndata: 1\n\n'); } catch (_) {} }, 10000);   // sinal a cada 10 s: o telemóvel sabe que a ligação está viva
       req.on('close', () => {
         clearInterval(ping); room.clients.delete(res); visto(room, valid);
         if (room.phase === 'question') maybeReveal(room);
