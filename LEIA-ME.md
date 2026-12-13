@@ -92,7 +92,7 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
    - Escolha múltipla: **4 respostas (A, B, C, D)**, sempre com títulos diferentes; a ordem muda a cada jogo.
    - **Cada jogador tem 20 palmas para o jogo todo** (desafios e representações) e vê quantas ainda tem.
    - **Cores**: 7 temas à escolha (Natal clássico, Inverno azul, Bombom, Chocolate e caramelo e, para a passagem de ano, Champanhe, Meia-noite, Fogo de artifício — com brilhos dourados). Valem para todos os telemóveis e para as imagens de partilha.
-   - **Duração e meta de pontos**: Curto/Médio/Longo, calculados ao começar conforme o número de jogadores N — Longo = N×N, Médio = metade, Curto = um terço; mínimo de 5 rondas (Curto ≥ 5×N, os outros na mesma proporção). Ex.: 10 jogadores → 50/75/150; 22 → 165/250/500.
+   - **Duração e meta de pontos**: Curto/Médio/Longo, medidos em rondas (~1 min cada) que se ajustam ao número de jogadores N — Curto = 3×N rondas (8 a 12), Médio = 4×N (12 a 20; com mais de 20 jogadores, uma ronda por jogador), Longo = 5×N (16 a 30; com mais de 25 jogadores, N + 5). Pontos para vencer = rondas × 0,4 × N (mínimo 1,5 por ronda), arredondado aos 5. Acaba quando alguém chega aos pontos ou na última ronda (ganha quem tiver mais pontos). O topo do ecrã mostra «5 de 12».
    - **Meta no jogo por equipas**: conta a soma dos pontos da equipa (com o bónus das equipas mais pequenas). A meta da equipa = meta individual × tamanho da maior equipa ÷ 2 (por exemplo, 20 jogadores em 4 equipas de 5, Curto: 135 × 5 ÷ 2 ≈ 340 pontos). Ganha a primeira equipa a lá chegar.
    - **Temas de passagem de ano** (Champanhe, Meia-noite, Fogo de artifício): sem o elfo e as prendas no ecrã inicial, brilhos e flocos dourados, 🥂🎆 no título. Quem entra por um link vê logo as cores da sala.
    - **Juntos ou à distância** (ao criar a sala): à distância não entram desafios nem versões com representação; as inscrições aconselham uma videochamada.
@@ -113,7 +113,7 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 6. **Revelação**: mostra apenas a resposta de quem tem a vez. **As tentativas dos outros são anónimas**: cada jogador só vê no seu telemóvel se acertou (e em que lugar), e o servidor nunca envia as respostas dos outros. Se ninguém acertar aparece **«A resposta que ninguém esperava!»**.
 7. Nas perguntas com **versão com representação**, a app sorteia um jogador para representar a cena; os outros dão palmas.
 8. **Passar a pergunta**: quem tem a vez pode carregar em «🙈 Passar a pergunta» (exceto nas votações). Ninguém ganha pontos nessa pergunta e, **na ronda seguinte, quem passou não ganha pontos** — nem votos, nem palmas. Todos os jogadores veem o aviso.
-9. Avança para a próxima pergunta quem tem a vez ou quem criou a sala (ao fim de 25 segundos, qualquer pessoa pode avançar).
+9. Só quem está a jogar (quem tem a vez, ou quem representa) avança para a próxima pergunta; ninguém o pode fazer por ele. Se essa pessoa ficar sem rede, quem criou a sala pode avançar. Quem espera vê «⏳ À espera que X avance…».
 
 ### Pontuação (fica secreta até ao fim)
 - Adivinhar: o 1.º a acertar ganha tantos pontos quantos os jogadores; o 2.º menos 1, o 3.º menos 2… até 1 ponto. Quem erra ganha 0.
@@ -126,7 +126,9 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 - O botão **«Terminar»** (canto superior esquerdo) é um voto: o jogo acaba quando **2/3 dos jogadores** votarem.
 - Senão, o jogo continua até alguém chegar aos pontos definidos (100 por omissão).
 - Aparece **«Temos um vencedor!»** durante 15 segundos e depois, em todos os ecrãs, o pódio com 1.º, 2.º e 3.º lugar, a classificação completa, as equipas e os **títulos da noite** (Detetive da Noite, Celebridade da Mesa, Estrela do Palco, Mistério Ambulante).
-- Quem criou a sala pode carregar em «Jogar outra vez» com os mesmos jogadores.
+- **Jogar outra vez**: quem criou a sala volta ao ecrã «Novo jogo», com as escolhas do jogo anterior já marcadas, e pode mudar tudo (individual ou equipas, temas, cores, juntos ou à distância, duração, perguntas personalizadas). Ao criar, todos os telemóveis que estavam na sala entram sozinhos no novo jogo, com o mesmo nome; a foto mantém-se.
+- **Perguntas sem repetições**: num jogo nunca se repete uma pergunta, e no «Jogar outra vez» o novo jogo evita as perguntas (e as perguntas personalizadas) dos jogos anteriores. Só se se esgotarem as perguntas dos temas escolhidos é que a lista recomeça.
+- No ecrã «Temos um vencedor!», os tambores rufam com som e a batida final coincide com o aparecimento do pódio.
 
 ## Guardar os resultados e registo dos jogos
 

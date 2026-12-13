@@ -38,7 +38,6 @@ const CFG = {
   pontosPalma: 2,           // cada 👏 num desafio
   pontosPalmaRep: 1,        // cada 👏 numa representação
   bonusPremio: 5,
-  proximaLivreSeg: 25,      // após este tempo, qualquer jogador pode avançar
   salaExpiraHoras: 12,
   toleranciaSeg: 45,        // quem perde a ligação (ecrã bloqueado, WhatsApp…) continua a contar durante 45 s
 };
@@ -117,6 +116,16 @@ const ligadoAgora = (room, p) => [...room.clients.values()].some((c) => c.pid ==
 const isConnected = (room, p) => ligadoAgora(room, p) || now() - (p.lastSeen || 0) < CFG.toleranciaSeg * 1000;
 const visto = (room, pid) => { const p = pid && byId(room, pid); if (p) p.lastSeen = now(); };
 const connectedPlayers = (room) => room.players.filter((p) => isConnected(room, p));
+const presente = (room, p) => !!p && (ligadoAgora(room, p) || now() - (p.lastSeen || 0) < 15000);
+// avançar para a próxima pergunta: só quem está a jogar (quem tem a vez ou quem representa).
+// Se essa pessoa ficar sem rede, quem criou a sala (ou, sem ele, qualquer jogador) pode avançar.
+function podeAvancar(room, pid) {
+  const r = room.round; if (!r) return false;
+  if (pid === r.focusId || (r.performerId && pid === r.performerId)) return true;
+  const jogadores = [r.focusId, r.performerId].filter(Boolean).map((id) => byId(room, id));
+  if (jogadores.some((p) => presente(room, p))) return false;
+  return canLead(room, pid) || !presente(room, byId(room, room.hostId));
+}
 
 function freshStats() { return { acertos: 0, votos: 0, palmas: 0, vezes: 0, adivinhado: 0 }; }
 
@@ -143,10 +152,18 @@ function resumoTemas(room) {
 //   Longo = N × pontos máximos por pergunta (= N) · Médio = metade · Curto = um terço
 //   Para haver pelo menos 5 rondas, o Curto nunca fica abaixo de 5 × N (e os outros mantêm a proporção).
 const r5 = (x) => Math.ceil(x / 5) * 5;
-function metas(n) {
+// Duração do jogo, conforme o número de jogadores (N). Cada ronda demora ~1 minuto.
+//   rondas: Curto = 3×N (entre 8 e 12) · Médio = 4×N (entre 12 e 20; com mais de 20, uma ronda por jogador) · Longo = 5×N (entre 16 e 30; com mais de 25, uma ronda por jogador + 5)
+//   pontos: rondas × 0,4 × N (no mínimo 1,5 por ronda: o que o 1.º lugar costuma fazer nessas rondas), arredondado aos 5, mínimo 15
+// O jogo acaba quando alguém chega aos pontos OU quando se jogam todas as rondas (ganha quem tiver mais pontos).
+const limitar = (x, a, b) => Math.min(b, Math.max(a, x));
+function rondasPlano(n) {
   n = Math.max(2, n);
-  const curto = r5(Math.max(n * n / 3, 5 * n)), medio = r5(Math.max(n * n / 2, curto * 1.5)), longo = r5(Math.max(n * n, medio * 2));
-  return { curto, medio, longo };
+  return { curto: limitar(3 * n, 8, 12), medio: Math.max(limitar(4 * n, 12, 20), n), longo: Math.max(limitar(5 * n, 16, 30), n + 5) };
+}
+function metas(n) {
+  n = Math.max(2, n); const R = rondasPlano(n), pts = (k) => Math.max(15, r5(R[k] * Math.max(1.5, 0.4 * n)));
+  return { curto: pts('curto'), medio: pts('medio'), longo: pts('longo') };
 }
 const DURACOES = ['curto', 'medio', 'longo'];
 // jogo por equipas: a meta é da equipa = meta individual × tamanho da maior equipa ÷ 2
@@ -166,7 +183,7 @@ function totaisEquipas(room) {
   });
 }
 
-function createRoom({ mode, nTeams, target, email, tema, temas, pessoais, distancia, duracao, cores }) {
+function createRoom({ mode, nTeams, target, email, tema, temas, pessoais, distancia, duracao, cores, anterior, anteriorKey }) {
   email = String(email || '').trim().slice(0, 120);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('O email não parece válido.');
   const room = {
@@ -199,6 +216,17 @@ function createRoom({ mode, nTeams, target, email, tema, temas, pessoais, distan
     clients: new Map(),
     lastActivity: now(),
   };
+  // «Jogar outra vez»: o novo jogo lembra-se das perguntas já feitas e as pessoas da sala anterior passam para esta
+  const velha = anterior && rooms.get(String(anterior).toUpperCase());
+  if (velha && anteriorKey && velha.hostKey === anteriorKey) {
+    room.usadasAntes = new Set([...(velha.usadasAntes || []), ...velha.used]);
+    const pessoaisAntes = new Set([...(velha.pessoaisAntes || []), ...(velha.pessoaisSala || [])]);
+    const livres = PESSOAIS.map((x) => x.id).filter((id) => !pessoaisAntes.has(id));
+    if (livres.length >= 4) { room.pessoaisSala = shuffle(livres).slice(0, 4); room.pessoaisAntes = pessoaisAntes; }
+    if (velha.foto) room.foto = { ...velha.foto, v: now() };   // a mesma foto da sala, até alguém a trocar
+    velha.novaSala = room.code; velha.lastActivity = now();
+    setTimeout(() => broadcast(velha), 50);
+  }
   rooms.set(room.code, room);
   return room;
 }
@@ -233,7 +261,8 @@ function assignLateTeam(room, p) {
 
 function startGame(room) {
   if (room.mode === 'equipas') assignTeams(room);
-  room.target = metasSala(room)[room.duracao || 'medio'];   // fixo a partir daqui (quem chega atrasado não muda a meta)
+  room.target = metasSala(room)[room.duracao || 'medio'];
+  room.maxRondas = rondasPlano(room.players.length)[room.duracao || 'medio']; room.teveTreino = false;   // fixo a partir daqui (quem chega atrasado não muda a meta)
   if (process.env.DLV_META) room.target = Number(process.env.DLV_META);   // só para testes
   room.phase = 'intro';
   room.introStart = now();
@@ -251,13 +280,14 @@ function addPoints(room, p, n) {
 
 // ---------------------------------------------------------------- rondas
 function perguntaTreino(room) {   // uma pergunta de escolha múltipla dos temas escolhidos, para aprender a jogar
-  const l = PERGUNTAS.filter((q) => q.tipo === 'escolha' && temNoTema(room, q) && !room.used.has(q.id) && !q.rep && !q.alvo);
+  const l = PERGUNTAS.filter((q) => q.tipo === 'escolha' && temNoTema(room, q) && !room.used.has(q.id) && !(room.usadasAntes && room.usadasAntes.has(q.id)) && !q.rep && !q.alvo);
   if (!l.length || FORCAR.length) return nextQuestion(room);
   const q = pick(l); room.used.add(q.id); return q;
 }
 function nextQuestion(room) {
   const doTema = (q) => temNoTema(room, q) && !(room.distancia && q.tipo === 'desafio');   // à distância não há desafios de representar
-  const remaining = PERGUNTAS.filter((q) => doTema(q) && !room.used.has(q.id));
+  let remaining = PERGUNTAS.filter((q) => doTema(q) && !room.used.has(q.id) && !(room.usadasAntes && room.usadasAntes.has(q.id)));
+  if (!remaining.length && room.usadasAntes && room.usadasAntes.size) { room.usadasAntes = new Set(); remaining = PERGUNTAS.filter((q) => doTema(q) && !room.used.has(q.id)); }   // já se jogaram todas: recomeça a lista
   if (!remaining.length) return null;
   const forced = FORCAR.find((id) => !room.used.has(id));        // só para testes
   if (forced) { room.used.add(forced); return PERGUNTAS.find((q) => q.id === forced); }
@@ -281,6 +311,7 @@ function startRound(room) {
   const pessoal = !treino && room.pessoais && (room.roundNo + 1) % CFG.pessoaisCada === 0 ? rondaPessoal(room, focus) : null;
   const q = pessoal ? pessoal.q : treino ? perguntaTreino(room) : nextQuestion(room);
   if (!q) return goWinner(room, 'perguntas');
+  if (treino) room.teveTreino = true;
   room.roundNo++;
   // depois de um desafio de palmas (ou de uma representação), 5 s de pausa: quem ainda estiver a bater palmas
   // não responde sem querer à pergunta nova
@@ -481,6 +512,7 @@ function nextRound(room) {
     if (p) { addPoints(room, p, r.repPalmas.size * CFG.pontosPalmaRep); p.stats.palmas += r.repPalmas.size; }
   }
   if (room.mode === 'equipas' ? totaisEquipas(room).some((t) => t.total >= room.target) : room.players.some((p) => p.score >= room.target)) return goWinner(room, 'pontos');
+  if (room.maxRondas && !process.env.DLV_META && room.roundNo - (room.teveTreino ? 1 : 0) >= room.maxRondas) return goWinner(room, 'rondas');   // todas as rondas jogadas
   if (!(r && r.semVez)) room.turn = (room.turn + 1) % room.players.length;   // «Quem disse isto?» não gasta a vez de ninguém
   startRound(room);
 }
@@ -661,8 +693,7 @@ function act(room, pid, a) {
       break;
     case 'next': {
       if (room.phase !== 'reveal') return;
-      const free = now() - r.revealAt > CFG.proximaLivreSeg * 1000;
-      if (canLead(room, pid) || pid === r.focusId || pid === r.performerId || free) nextRound(room);
+      if (podeAvancar(room, pid)) nextRound(room);
       break;
     }
     case 'end':
@@ -707,7 +738,7 @@ function view(room, pid) {
     teams: room.teams || null,
     me: me ? { id: me.id, name: me.name, team: me.team, host: me.id === room.hostId || canLead(room, me.id), palmas: me.palmasRestantes ?? CFG.palmasPorJogador } : null,
     players: room.players.map(pub),
-    hostName: (byId(room, room.hostId) || {}).name || null,
+    hostName: (byId(room, room.hostId) || {}).name || null, novaSala: room.novaSala || null,
     introStart: room.introStart, introEnd: room.introEnd,
     endVotes: room.endVotes.size, endNeeded: endNeeded(room), iVotedEnd: me ? room.endVotes.has(me.id) : false,
     winnerUntil: room.winnerUntil,
@@ -716,7 +747,7 @@ function view(room, pid) {
     foto: room.foto ? room.foto.v : null,
     distancia: !!room.distancia,
     pausa: !!room.pausa,
-    duracao: room.duracao || 'medio', metas: metasSala(room), cores: room.cores || 'natal',
+    duracao: room.duracao || 'medio', metas: metasSala(room), rondasPlano: rondasPlano(room.players.length), maxRondas: room.maxRondas || null, cores: room.cores || 'natal',
     reacoes: (room.reacoes || []).filter((x) => now() - x.t < 4000).map((x) => ({ id: x.id, e: x.e })),
     avisoSalto: room.round && room.avisoSalto === room.round.n - 1 ? true : false,
     pessoais: room.pessoais ? {
@@ -725,13 +756,14 @@ function view(room, pid) {
       // quem criou a sala vê as respostas SEM nomes, para poder retirar alguma que não seja adequada
       lista: me && me.id === room.hostId && room.phase === 'lobby' ? respostasValidas(room).map((x) => ({ id: x.id, texto: x.texto, curta: (PESSOAIS.find((y) => y.id === x.qid) || {}).curta })).sort((a, b) => a.curta.localeCompare(b.curta)) : null,
     } : null,
-    cfg: { tempo: CFG.tempo, palmasPorJogador: CFG.palmasPorJogador, pontosPalma: CFG.pontosPalma, bonusPremio: CFG.bonusPremio, proximaLivreSeg: CFG.proximaLivreSeg },
+    cfg: { tempo: CFG.tempo, palmasPorJogador: CFG.palmasPorJogador, pontosPalma: CFG.pontosPalma, bonusPremio: CFG.bonusPremio },
   };
   const r = room.round;
   if (r && (room.phase === 'question' || room.phase === 'reveal')) {
     const q = r.q, alvo = byId(room, r.alvoId);
     const isFocus = me && me.id === r.focusId && q.pessoal !== 'quem';
     v.round = {
+      nConta: room.roundNo - (room.teveTreino ? 1 : 0),
       n: r.n, deadline: r.deadline, revealAt: r.revealAt, bloqueioAte: r.bloqueioAte || 0, treino: !!r.treino,
       q: {
         id: q.id, cat: q.cat, catNome: q.pessoal ? (q.pessoal === 'quem' ? 'Quem disse isto?' : 'Pergunta personalizada') : CATEGORIAS[q.cat].nome, catEmoji: q.pessoal ? '🙋' : CATEGORIAS[q.cat].emoji, tipo: q.tipo,
@@ -760,7 +792,7 @@ function view(room, pid) {
       v.round.rep = r.performerId ? q.rep : null;
       v.round.repPalmas = r.repPalmas.size;
       v.round.iRepClapped = me ? r.repPalmas.has(me.id) : false;
-      v.round.canNext = !!me && (canLead(room, me.id) || me.id === r.focusId || me.id === r.performerId);
+      v.round.canNext = !!me && podeAvancar(room, me.id);
     }
   }
   if ((room.phase === 'winner' || room.phase === 'final') && room.final) {

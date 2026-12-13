@@ -400,3 +400,4 @@ html.em-pausa [data-act="answer"],html.em-pausa [data-act="palma"],html.em-pausa
 .btn.tt { background: #111; color: #fff; box-shadow: 0 6px 0 #ff0050, 0 12px 24px rgba(0,0,0,.25); }
 .btn.li { background: #0a66c2; color: #fff; box-shadow: 0 6px 0 #074a8c, 0 12px 24px rgba(0,0,0,.25); }
 .btn.xx { background: #000; color: #fff; box-shadow: 0 6px 0 #444, 0 12px 24px rgba(0,0,0,.25); }
+.espera-topo{font-size:17px;line-height:1.4}

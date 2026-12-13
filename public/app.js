@@ -230,8 +230,23 @@
     if (Date.now() - (S.religa || 0) > 30000) { S.religa = Date.now(); connect(); S.ultimoSinal = Date.now() - 25000; }   // de vez em quando tenta voltar ao tempo real
   }, 2500);
 
+  // «Jogar outra vez»: passa este telemóvel para a sala do novo jogo, com o mesmo nome
+  async function mudarSala(nova, nome, hostKey) {
+    if (S.mudando) return; S.mudando = true;
+    try {
+      code = nova; S.pid = null; S.hostKey = hostKey || null; S.state = null;
+      if (hostKey) LS.set(`dlv:${code}:host`, hostKey);
+      const j = await api(`${code}/entrar`, { name: nome, hostKey: hostKey || null });
+      S.pid = j.pid; LS.set(`dlv:${code}:pid`, j.pid);
+      history.replaceState(null, '', `${RAIZ}?sala=${code}`);
+      S.step = 'game'; connect(); render(true);
+      if (!hostKey) toast('🔁 Novo jogo! Já estás inscrito/a 🎉');
+    } catch (e) { toast(e.message); }
+    S.mudando = false;
+  }
   function onState(st) {
     const prev = S.state;
+    if (st.novaSala && st.me && st.phase === 'final' && !S.hostKey && !S.mudando) { mudarSala(st.novaSala, st.me.name); return; }
     if (S.pid && !st.me) { if (prev && prev.me) toast('Saíste do jogo (quem criou a sala retirou-te). Podes voltar a entrar.'); S.pid = null; LS.set(`dlv:${code}:pid`, ''); }
     S.state = st;
     Snd.volume(st.distancia ? 0.45 : 1);   // à distância, todos numa videochamada: sons mais baixos para não fazer eco
@@ -291,7 +306,11 @@
     if (s.phase === 'reveal' && (p.phase !== 'reveal' || !pr || pr.n !== r.n)) revealSounds(s);
     if (r && pr && pr.n === r.n && ((r.taps || 0) > (pr.taps || 0) || (r.repTaps || 0) > (pr.repTaps || 0))) clapSound();
     if (s.phase === 'reveal' && r.performer && r.performer.id === s.me.id && !(pr && pr.performer)) { if (navigator.vibrate) navigator.vibrate(200); }
-    if (s.phase === 'winner' && p.phase !== 'winner') { Snd.play('vencedor'); confetti(); }
+    if (s.phase === 'winner' && p.phase !== 'winner') {
+      Snd.play('vencedor'); confetti();
+      clearTimeout(S.tamborT);   // o rufar acaba mesmo quando aparece o pódio
+      S.tamborT = setTimeout(() => { if (S.state && S.state.phase === 'winner') Snd.play('tambor'); }, Math.max(0, s.winnerUntil - srvNow() - 4600));
+    }
     if (s.phase === 'final' && p.phase !== 'final') { Snd.play('podio'); confetti(); }
   }
   function clapSound() {                // palmas curtas, no máximo 2 vezes por segundo
@@ -454,6 +473,7 @@
     const s = S.setup;
     return `<div class="stack fade-in">
       <div class="h2 center">Novo jogo 🎄</div>
+      ${S.novoDe ? '<div class="card glass center small">🔁 <b>Jogar outra vez:</b> escolhe tudo de novo. Quem estava na sala entra sozinho no novo jogo, a foto mantém-se e as perguntas não se repetem.</div>' : ''}
       <div class="card stack">
         <div><label class="lbl">Temas das perguntas <span style="font-weight:600;color:var(--muted)">(podes escolher vários)</span></label>
           <div class="row" style="margin:2px 0 4px"><button class="tsel" data-act="temas-todos">🎲 Todos</button><button class="tsel" data-act="temas-limpar">✖ Limpar</button></div>
@@ -493,9 +513,10 @@
   // meta de pontos nas inscrições (muda conforme entram jogadores)
   function metaHtml(st) {
     const m = st.metas || {}, d = st.duracao || 'medio', nome = (DUR.find((x) => x[0] === d) || DUR[1])[1];
-    return `<div class="card glass center small">🏁 <b>${st.metaEquipa ? 'Meta da equipa' : 'Meta'}: ${m[d] || st.target} pontos</b> (${nome}, com ${st.players.length} ${st.players.length === 1 ? 'jogador' : 'jogadores'})
-      ${st.me && st.me.host ? `<div class="seg" style="margin-top:8px">${DUR.map(([v, n]) => `<button data-act="duracao" data-v="${v}" class="${d === v ? 'on' : ''}">${n}<br><small>${m[v] || ''} pts</small></button>`).join('')}</div>` : ''}
-      <div style="opacity:.8;margin-top:4px">${st.metaEquipa ? 'Ganha a primeira equipa a chegar à meta, somando os pontos de todos. ' : ''}A meta acompanha o número de jogadores e fica fixa quando o jogo começar.</div></div>`;
+    const R = st.rondasPlano || {};
+    return `<div class="card glass center small">🏁 <b>${st.metaEquipa ? 'Meta da equipa' : 'Meta'}: ${m[d] || st.target} pontos ou ${R[d] || '?'} rondas</b> (${nome}, cerca de ${R[d] || '?'} min, com ${st.players.length} ${st.players.length === 1 ? 'jogador' : 'jogadores'})
+      ${st.me && st.me.host ? `<div class="seg" style="margin-top:8px">${DUR.map(([v, n]) => `<button data-act="duracao" data-v="${v}" class="${d === v ? 'on' : ''}">${n}<br><small>${R[v] || ''} rondas · ${m[v] || ''} pts</small></button>`).join('')}</div>` : ''}
+      <div style="opacity:.8;margin-top:4px">${st.metaEquipa ? 'Ganha a primeira equipa a chegar aos pontos (somando os de todos); ' : 'Ganha quem chegar primeiro aos pontos; '}se ninguém lá chegar, ganha quem tiver mais pontos no fim das rondas. Tudo se ajusta ao número de jogadores e fica fixo quando o jogo começar.</div></div>`;
   }
   function screenWelcome() {
     return `<div class="stack fade-in">
@@ -535,7 +556,7 @@
       <ul>
         <li>⚡ Acertar: o 1.º ganha ${N} pontos, o 2.º ${N - 1}, o 3.º ${Math.max(1, N - 2)}… Errar: 0.</li>
         <li>👉 1 ponto por voto recebido · 👏 ${st ? st.cfg.pontosPalma : 2} pontos por cada pessoa que te aplaude · 🏅 Prémio: +${st ? st.cfg.bonusPremio : 5}.</li>
-        <li>🏁 Fim ${st && st.metaEquipa ? 'quando uma equipa chegar aos' : 'aos'} <b>${st ? st.target : 100} pontos</b> ou quando 2/3 carregarem em «Terminar».</li>
+        <li>🏁 Fim ${st && st.metaEquipa ? 'quando uma equipa chegar aos' : 'aos'} <b>${st ? st.target : 100} pontos</b>, no fim das <b>${st && (st.maxRondas || (st.rondasPlano || {})[st.duracao || 'medio']) || ''} rondas</b> ou quando 2/3 carregarem em «Terminar».</li>
       </ul>
     </div>`;
   }
@@ -580,7 +601,7 @@
     return `<div class="stack fade-in">
       <div class="h2 center">Inscrições abertas! ✍️</div>
       ${st.tema ? `<p class="center" style="margin:-4px 0 0"><span class="catchip">${st.tema.emoji} ${st.tema.lista && st.tema.lista.length > 1 ? 'Temas' : 'Tema'}: ${esc(st.tema.lista && st.tema.lista.length > 4 && st.tema.id !== 'mistura' ? `${st.tema.lista.length} temas escolhidos` : st.tema.nome)}</span></p>` : ''}
-      ${me.host ? '<p class="center muted small" style="margin-top:2px">⏳ Sem limite de tempo: tu dás início ao jogo quando toda a gente estiver cá.</p>' : ''}
+      ${me.host ? '<p class="center muted small" style="margin-top:2px">⏳ Sem limite de tempo: tu dás início ao jogo quando toda a gente estiver cá.</p>' : `<div class="card glass center espera-topo">⏳ <b>À espera que ${esc(st.hostName || 'quem criou a sala')} comece o jogo…</b>${st.pessoais && st.pessoais.minhas && st.pessoais.minhas.some((x) => !x.feita) ? '<br><small>Entretanto, responde às perguntas rápidas aqui em baixo 👇</small>' : ''}</div>`}
       ${fotoHtml(st, '📸 Estamos todos aqui!')}
       ${st.distancia ? '<div class="card glass center">🌍 <b>Jogo à distância:</b> abram uma videochamada (WhatsApp, Teams, Zoom…) para se verem e ouvirem as gargalhadas! Neste modo não há desafios de representar.</div>' : ''}
       ${me.host ? `<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><span class="small" style="width:100%;text-align:center">📷 ${st.foto ? 'Trocar a foto da sala:' : 'Pôr uma foto da sala:'}</span><label class="tsel" for="foto-cam-lobby" style="flex:none;width:auto;cursor:pointer">📸 Tirar agora</label><label class="tsel" for="foto-in-lobby" style="flex:none;width:auto;cursor:pointer">🖼️ Galeria</label>${st.foto ? '<button class="tsel" style="flex:none;width:auto" data-act="foto-sala-tirar">✖ Remover</button>' : ''}<input id="foto-cam-lobby" type="file" accept="image/*" capture="environment" data-foto="sala" hidden><input id="foto-in-lobby" type="file" accept="image/*" data-foto="sala" hidden></div>` : ''}
@@ -592,7 +613,7 @@
         <ul class="plist" style="margin-top:8px">${st.players.map((p, i) => `<li class="${p.on ? '' : 'off'}">${me.host && p.id !== me.id ? `<button class="xbtn" data-act="retirar" data-id="${p.id}" data-nome="${esc(p.name)}" aria-label="Retirar ${esc(p.name)}">✖</button>` : ''}<span class="num">${i + 1}</span><span class="${p.id === me.id ? 'me' : ''}">${esc(p.name)}</span>${p.id === me.id ? '<span class="tag">tu</span>' : ''}</li>`).join('')}</ul>
       </div>
       ${st.mode === 'equipas' ? '<p class="center small muted">👥 Modo equipas: a app sorteia as equipas quando o jogo começar.</p>' : ''}
-      ${me.host ? `<button class="btn red" data-act="start" ${st.players.length < 2 ? 'disabled' : ''}>Começar o jogo! 🚀</button>${st.players.length < 2 ? '<p class="center small muted" style="margin:6px 0 0">São precisos pelo menos 2 jogadores.</p>' : '<p class="center small muted" style="margin:6px 0 0">Carrega só quando toda a gente estiver na lista 👆</p>'}` : `<p class="center muted">⏳ À espera que ${esc(st.hostName || 'quem criou a sala')} comece o jogo…</p>`}
+      ${me.host ? `<button class="btn red" data-act="start" ${st.players.length < 2 ? 'disabled' : ''}>Começar o jogo! 🚀</button>${st.players.length < 2 ? '<p class="center small muted" style="margin:6px 0 0">São precisos pelo menos 2 jogadores.</p>' : '<p class="center small muted" style="margin:6px 0 0">Carrega só quando toda a gente estiver na lista 👆</p>'}` : ''}
       ${shareBlock()}
       ${rulesCard(st)}
     </div>`;
@@ -646,7 +667,7 @@
     const r = st.round;
     return `<div class="topbar">
       <div style="display:flex;gap:6px"><button class="endbtn ${st.iVotedEnd ? 'on' : ''}" data-act="end">⏹ Terminar <small>${st.endVotes}/${st.endNeeded}</small></button>${st.me && st.me.host ? `<button class="endbtn ${S.painel ? 'on' : ''}" data-act="painel" aria-label="Controlos">⚙️</button>` : ''}</div>
-      ${r ? `<span class="roundno">#${r.n}</span>` : ''}
+      ${r ? `<span class="roundno">${r.treino ? 'Treino' : st.maxRondas ? `${r.nConta} de ${st.maxRondas}` : `#${r.n}`}</span>` : ''}
       ${r ? (r.q.pessoal === 'quem' ? '<div class="turnchip">Todos jogam<b>🙋</b></div>' : `<div class="turnchip">${r.isFocus ? 'É a tua vez!' : 'Vez de:'}<b>${esc(r.focus ? r.focus.name : '')}</b></div>`) : '<span></span>'}
     </div>`;
   }
@@ -791,8 +812,7 @@
         ${isMe ? `<div class="status" style="color:var(--ink)">👏 ${r.repPalmas} palmas</div>` : `<div class="palmabolsa">👏 ${palmasTxt(me.palmas)}</div><button class="clap ${r.iRepClapped ? 'done' : ''} ${me.palmas > 0 ? '' : 'vazio'}" data-act="palmas" aria-label="Dar palmas" ${me.palmas > 0 ? '' : 'disabled'}>👏</button><div class="status" style="color:var(--ink)">${r.iRepClapped ? 'Palmas dadas!' : 'Palmas para a representação!'} · ${r.repPalmas}</div>`}
       </div>`;
     }
-    const free = srvNow() > r.revealAt + st.cfg.proximaLivreSeg * 1000;
-    const nextBtn = (r.canNext || free) ? '<button class="btn" data-act="next">Próxima pergunta ➡️</button>' : `<p class="center muted">⏳ À espera que ${fn} avance…</p>`;
+    const nextBtn = r.canNext ? '<button class="btn" data-act="next">Próxima pergunta ➡️</button>' : `<p class="center muted">⏳ À espera que ${fn} avance…</p>`;
     return `<div class="fade-in stack">
       ${topbar(st)}
       <div class="qtext" style="font-size:20px;opacity:.85;margin:0">${esc(q.texto)}</div>
@@ -809,7 +829,7 @@
 
   function screenWinner(st) {
     const left = st.winnerUntil - srvNow();
-    const why = st.final && st.final.reason === 'terminado' ? 'O grupo decidiu terminar o jogo!' : st.final && st.final.reason === 'perguntas' ? 'Acabaram-se as perguntas!' : 'Alguém chegou à meta!';
+    const why = st.final && st.final.reason === 'terminado' ? 'O grupo decidiu terminar o jogo!' : st.final && st.final.reason === 'perguntas' ? 'Acabaram-se as perguntas!' : st.final && st.final.reason === 'rondas' ? 'Chegámos à última ronda!' : 'Alguém chegou à meta!';
     return `<div class="grow stack center fade-in" style="display:flex;flex-direction:column;justify-content:center">
       <div class="trophy">🏆</div>
       <div class="logo" style="font-size:46px">Temos um vencedor!</div>
@@ -866,7 +886,7 @@
       ${R.length > 3 && !f.teams ? `<div class="card"><h3>💪 Fora do pódio… por agora!</h3><ul class="glist rank fora">${R.slice(3).map((x) => `<li class="${x.pid === me.id ? 'me' : ''}"><div><span class="nm">${x.pos}.º ${esc(x.name)}${x.pid === me.id ? ' (tu)' : ''}</span><small>${esc(x.msg || '')}</small></div><span class="ch"><b>${x.score} pts</b></span></li>`).join('')}</ul></div>` : ''}
       ${guardarSection(st)}
       ${shareSection(st)}
-      ${me.host ? '<button class="btn red" data-act="restart">Jogar outra vez 🔁</button>' : '<p class="center muted">Obrigado por jogarem! 🎄 Boas Festas!</p>'}
+      ${me.host ? '<button class="btn red" data-act="novo-jogo">Jogar outra vez 🔁</button><p class="center small muted" style="margin:-4px 0 0">Escolhes tudo de novo (modo, temas, cores, duração…). Quem está na sala entra sozinho no novo jogo, e as perguntas não se repetem.</p>' : '<p class="center muted">Obrigado por jogarem! 🎄 Boas Festas!<br><small>Se quem criou a sala começar outro jogo, entras automaticamente 🔁</small></p>'}
       <button class="btn ghost" data-act="new-game">Criar um jogo novo</button>
       <p class="credit">«Diz lá a verdade!» · jogo criado por ${AUTORA}</p>
     </div>`;
@@ -1394,11 +1414,13 @@
         try {
           if (!S.setup.temas.length) return toast('Escolhe pelo menos um tema 🎯');
           const { foto, ...dados } = S.setup;
+          const de = S.novoDe; if (de) { dados.anterior = de.code; dados.anteriorKey = de.hostKey; }
           const j = await api('criar', dados);
           track('sala-criada', { modo: dados.mode, temas: dados.temas.length, distancia: !!dados.distancia, pessoais: !!dados.pessoais, cores: dados.cores, duracao: dados.duracao, foto: !!foto });
           code = j.code; S.hostKey = j.hostKey; S.pid = null;
           LS.set(`dlv:${code}:host`, j.hostKey);
           if (foto) enviarFoto(foto).catch(() => toast('Não foi possível enviar a foto 📷'));
+          if (de) { S.novoDe = null; return mudarSala(j.code, de.nome, j.hostKey); }   // quem criou entra logo, com o mesmo nome
           history.replaceState(null, '', `${RAIZ}?sala=${code}`);
           S.step = 'welcome'; connect(); render();
         } catch (err) { toast(err.message); }
@@ -1459,6 +1481,12 @@
         return act('end');
       case 'restart': return act('restart');
       case 'new-game': location.href = RAIZ; return;
+      case 'novo-jogo': {   // volta ao ecrã «Novo jogo» com as escolhas do jogo que acabou
+        const lista = (st.tema && st.tema.lista) || S.setup.temas;
+        S.novoDe = { code, hostKey: S.hostKey, nome: st.me.name };
+        S.setup = { ...S.setup, mode: st.mode, nTeams: st.final && st.final.teams ? st.final.teams.length : S.setup.nTeams, duracao: st.duracao || S.setup.duracao, cores: st.cores || S.setup.cores, pessoais: !!st.pessoais, distancia: !!st.distancia, temas: [...lista] };
+        S.step = 'setup'; render(); window.scrollTo(0, 0); return;
+      }
       case 'share-img': return doShare('img');
       case 'share-wa': return doShare('wa');
       case 'share-fb': return doShare('fb');
