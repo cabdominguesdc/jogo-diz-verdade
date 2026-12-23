@@ -29,12 +29,15 @@ const CFG = {
   maxOpcoes: 4,             // respostas por pergunta (A, B, C, D)
   pessoaisPorJogador: 3,    // perguntas personalizadas: quantas cada jogador responde nas inscrições
   pessoaisLetras: 30,       // tamanho máximo de cada resposta
-  pessoaisCada: 3,          // uma ronda personalizada a cada 3 rondas (se houver respostas)
+  pessoaisCada: 3,          // uma ronda personalizada a cada 3 rondas (2.ª, 5.ª, 8.ª…), se houver respostas
+  repCada: 3,               // um desafio de representação a cada 3 rondas (3.ª, 6.ª, 9.ª…), um jogador diferente de cada vez
+  proximaAutoSeg: 12,       // na revelação, se ninguém avançar, passa sozinho à pergunta seguinte…
+  proximaAutoRepSeg: 45,    // …ou ao fim de 45 s quando há alguém a representar (precisa de tempo)
   pontosEnganarMax: 5,      // «Quem disse isto?»: quem escreveu ganha 1 ponto por cada pessoa que não o descobriu (máx. 5)
   palmasPorJogador: 20,     // cada jogador tem 20 palmas para o jogo todo (desafios e representações)
   pausaDepoisPalmasSeg: 5,  // depois de um desafio de palmas, a pergunta seguinte só aceita respostas ao fim de 5 s
-  tempo: { escolha: 90, simnao: 90, votacao: 90, premio: 90, desafio: 90 },   // 1 min e meio para responder
-  vencedorSeg: 15,          // ecrã «Temos um vencedor!»
+  tempo: { escolha: 45, simnao: 45, votacao: 45, premio: 45, desafio: 45 },   // 45 s para responder
+  vencedorSeg: 10,          // ecrã «Temos um vencedor!» (5 s de fanfarra + 4,6 s de tambores)
   pontosPalma: 2,           // cada 👏 num desafio
   pontosPalmaRep: 1,        // cada 👏 numa representação
   bonusPremio: 5,
@@ -115,13 +118,14 @@ const ligadoAgora = (room, p) => [...room.clients.values()].some((c) => c.pid ==
 // conta como presente quem está ligado ou perdeu a ligação há pouco (telemóvel bloqueado, foi ao WhatsApp…)
 const isConnected = (room, p) => ligadoAgora(room, p) || now() - (p.lastSeen || 0) < CFG.toleranciaSeg * 1000;
 const visto = (room, pid) => { const p = pid && byId(room, pid); if (p) p.lastSeen = now(); };
+const autoSeg = (r) => (r.performerId ? CFG.proximaAutoRepSeg : CFG.proximaAutoSeg);
 const connectedPlayers = (room) => room.players.filter((p) => isConnected(room, p));
 const presente = (room, p) => !!p && (ligadoAgora(room, p) || now() - (p.lastSeen || 0) < 15000);
 // avançar para a próxima pergunta: só quem está a jogar (quem tem a vez ou quem representa).
 // Se essa pessoa ficar sem rede, quem criou a sala (ou, sem ele, qualquer jogador) pode avançar.
 function podeAvancar(room, pid) {
   const r = room.round; if (!r) return false;
-  if (pid === r.focusId || (r.performerId && pid === r.performerId)) return true;
+  if (pid === r.focusId || (r.performerId && pid === r.performerId) || canLead(room, pid)) return true;
   const jogadores = [r.focusId, r.performerId].filter(Boolean).map((id) => byId(room, id));
   if (jogadores.some((p) => presente(room, p))) return false;
   return canLead(room, pid) || !presente(room, byId(room, room.hostId));
@@ -266,7 +270,9 @@ function startGame(room) {
   if (process.env.DLV_META) room.target = Number(process.env.DLV_META);   // só para testes
   room.phase = 'intro';
   room.introStart = now();
-  room.introEnd = now() + (room.players.length * 1300) + 4500;
+  // ordem de jogo: 1,3 s por nome até 8 jogadores; nos grupos maiores mais depressa, para durar no máximo ~10 s
+  room.introPasso = room.players.length <= 8 ? 1300 : Math.max(250, Math.floor(5500 / room.players.length));
+  room.introEnd = now() + room.players.length * room.introPasso + 4500;
 }
 
 // ---------------------------------------------------------------- pontos
@@ -284,8 +290,12 @@ function perguntaTreino(room) {   // uma pergunta de escolha múltipla dos temas
   if (!l.length || FORCAR.length) return nextQuestion(room);
   const q = pick(l); room.used.add(q.id); return q;
 }
-function nextQuestion(room) {
-  const doTema = (q) => temNoTema(room, q) && !(room.distancia && q.tipo === 'desafio');   // à distância não há desafios de representar
+function nextQuestion(room, desafio) {
+  // os desafios de representação só aparecem nas rondas marcadas para eles (a cada 3 rondas); à distância não há
+  const base = (q) => temNoTema(room, q) && !(room.distancia && q.tipo === 'desafio');
+  const quer = (q) => (desafio ? q.tipo === 'desafio' : q.tipo !== 'desafio');
+  const livre = (q) => !room.used.has(q.id) && !(room.usadasAntes && room.usadasAntes.has(q.id));
+  const doTema = PERGUNTAS.some((q) => base(q) && quer(q) && livre(q)) ? (q) => base(q) && quer(q) : base;
   let remaining = PERGUNTAS.filter((q) => doTema(q) && !room.used.has(q.id) && !(room.usadasAntes && room.usadasAntes.has(q.id)));
   if (!remaining.length && room.usadasAntes && room.usadasAntes.size) { room.usadasAntes = new Set(); remaining = PERGUNTAS.filter((q) => doTema(q) && !room.used.has(q.id)); }   // já se jogaram todas: recomeça a lista
   if (!remaining.length) return null;
@@ -307,9 +317,20 @@ function startRound(room) {
     const p = room.players[(room.turn + k) % room.players.length];
     if (isConnected(room, p)) { focus = p; room.turn = (room.turn + k) % room.players.length; break; }
   }
-  const treino = room.roundNo === 0 && room.treino !== false && !FORCAR.length;   // (nos testes com ordem forçada não há treino)   // 1.ª pergunta = ronda de treino (não conta pontos)
-  const pessoal = !treino && room.pessoais && (room.roundNo + 1) % CFG.pessoaisCada === 0 ? rondaPessoal(room, focus) : null;
-  const q = pessoal ? pessoal.q : treino ? perguntaTreino(room) : nextQuestion(room);
+  const treino = room.roundNo === 0 && room.treino !== false && !FORCAR.length;
+  const nNova = room.roundNo + 1 - (room.teveTreino ? 1 : 0);   // número da ronda que vai começar (sem contar o treino)
+  const ronRep = !treino && !room.distancia && !FORCAR.length && nNova % CFG.repCada === 0;
+  if (ronRep) {   // desafio de representação: vai para quem ainda não representou (todos passam por lá antes de alguém repetir)
+    if (!room.desafiados) room.desafiados = new Set();
+    let cand = live.filter((p) => !room.desafiados.has(p.id));
+    if (!cand.length) { room.desafiados.clear(); cand = live; }
+    // começa no jogador a seguir a quem tem a vez, para a mesma pessoa não jogar duas rondas seguidas
+    const ordem = [...room.players.slice(room.turn + 1), ...room.players.slice(0, room.turn + 1)];
+    focus = ordem.find((p) => cand.includes(p)) || focus;
+    room.desafiados.add(focus.id);
+  }   // (nos testes com ordem forçada não há treino)   // 1.ª pergunta = ronda de treino (não conta pontos)
+  const pessoal = !treino && !ronRep && room.pessoais && nNova % CFG.pessoaisCada === 2 % CFG.pessoaisCada ? rondaPessoal(room, focus) : null;
+  const q = pessoal ? pessoal.q : treino ? perguntaTreino(room) : nextQuestion(room, ronRep);
   if (!q) return goWinner(room, 'perguntas');
   if (treino) room.teveTreino = true;
   room.roundNo++;
@@ -326,6 +347,7 @@ function startRound(room) {
     penalizedId: room.penalty && room.penalty.round === room.roundNo ? room.penalty.pid : null,
   };
   if (treino) { r.treino = true; r.semVez = true; }   // quem tem a vez volta a jogar a sério a seguir
+  if (ronRep && q.tipo === 'desafio') { r.semVez = true; r.desafioVez = true; }   // o desafio não gasta a vez normal de ninguém
   if (pessoal) Object.assign(r, pessoal.r);
   else if (q.tipo === 'escolha') r.options = shuffle(q.opcoes).slice(0, CFG.maxOpcoes);
   if (q.tipo === 'simnao') r.options = ['Sim', 'Não'];
@@ -573,7 +595,7 @@ function finishGame(room) {
 function restart(room) {
   room.players.forEach((p) => { p.score = 0; p.stats = freshStats(); p.team = null; p.palmasRestantes = CFG.palmasPorJogador; });
   room.used = new Set(); room.turn = 0; room.roundNo = 0; room.round = null; room.fotoApagarEm = 0; room.historico = [];
-  room.penalty = null; room.representaram = new Set(); (room.respostasPessoais || []).forEach((x) => { x.usada = false; });
+  room.penalty = null; room.representaram = new Set(); room.desafiados = new Set(); (room.respostasPessoais || []).forEach((x) => { x.usada = false; });
   room.endVotes = new Set(); room.final = null; room.endReason = null; room.teams = null;
   startGame(room);
 }
@@ -692,6 +714,7 @@ function act(room, pid, a) {
       if (room.phase === 'question' && r.q.tipo === 'desafio' && (pid === r.focusId || canLead(room, pid))) reveal(room);
       break;
     case 'next': {
+      if (room.phase === 'question' && podeAvancar(room, pid)) { reveal(room); break; }   // fecha já as respostas e mostra o resultado
       if (room.phase !== 'reveal') return;
       if (podeAvancar(room, pid)) nextRound(room);
       break;
@@ -718,6 +741,7 @@ setInterval(() => {
     else if (room.phase === 'question' && t >= room.round.deadline) { reveal(room); changed = true; }
     else if (room.phase === 'question') { maybeReveal(room); if (room.phase !== 'question') changed = true; }
     else if (room.phase === 'winner' && t >= room.winnerUntil) { room.phase = 'final'; finishGame(room); changed = true; }
+    else if (room.phase === 'reveal' && room.round && room.round.revealAt && t >= room.round.revealAt + autoSeg(room.round) * 1000) { nextRound(room); changed = true; }   // ninguém avançou: avança sozinho
     if (changed) broadcast(room);
     if (t - room.lastActivity > CFG.salaExpiraHoras * 3600e3 && room.clients.size === 0) { rooms.delete(room.code); salasAlteradas = true; }
   }
@@ -739,7 +763,7 @@ function view(room, pid) {
     me: me ? { id: me.id, name: me.name, team: me.team, host: me.id === room.hostId || canLead(room, me.id), palmas: me.palmasRestantes ?? CFG.palmasPorJogador } : null,
     players: room.players.map(pub),
     hostName: (byId(room, room.hostId) || {}).name || null, novaSala: room.novaSala || null,
-    introStart: room.introStart, introEnd: room.introEnd,
+    introStart: room.introStart, introEnd: room.introEnd, introPasso: room.introPasso || 1300,
     endVotes: room.endVotes.size, endNeeded: endNeeded(room), iVotedEnd: me ? room.endVotes.has(me.id) : false,
     winnerUntil: room.winnerUntil,
     email: me && me.id === room.hostId && room.email ? { status: room.emailStatus, para: room.email.replace(/^(.).*?(.?)@/, (m, a, b) => `${a}***${b}@`) } : null,
@@ -763,8 +787,8 @@ function view(room, pid) {
     const q = r.q, alvo = byId(room, r.alvoId);
     const isFocus = me && me.id === r.focusId && q.pessoal !== 'quem';
     v.round = {
-      nConta: room.roundNo - (room.teveTreino ? 1 : 0),
-      n: r.n, deadline: r.deadline, revealAt: r.revealAt, bloqueioAte: r.bloqueioAte || 0, treino: !!r.treino,
+      nConta: room.roundNo - (room.teveTreino ? 1 : 0), canNext: !!me && podeAvancar(room, me.id),
+      n: r.n, deadline: r.deadline, revealAt: r.revealAt, autoAt: r.revealAt ? r.revealAt + autoSeg(r) * 1000 : 0, bloqueioAte: r.bloqueioAte || 0, treino: !!r.treino,
       q: {
         id: q.id, cat: q.cat, catNome: q.pessoal ? (q.pessoal === 'quem' ? 'Quem disse isto?' : 'Pergunta personalizada') : CATEGORIAS[q.cat].nome, catEmoji: q.pessoal ? '🙋' : CATEGORIAS[q.cat].emoji, tipo: q.tipo,
         pessoal: q.pessoal || null, curta: q.curta || null, pergunta: q.pergunta || null, resposta: q.resposta || null,

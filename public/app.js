@@ -334,8 +334,9 @@
   }
   function introSounds(s) {
     const n = s.players.length, el = srvNow() - s.introStart;
-    for (let i = 0; i < n; i++) { const d = i * 1300 - el; if (d >= -100) setTimeout(() => Snd.play('tick'), Math.max(0, d)); }
-    const dd = n * 1300 - el; if (dd >= 0) setTimeout(() => Snd.play('tambor'), dd);
+    const P = s.introPasso || 1300;
+    for (let i = 0; i < n; i++) { const d = i * P - el; if (d >= -100) setTimeout(() => Snd.play('tick'), Math.max(0, d)); }
+    const dd = n * P - el; if (dd >= 0) setTimeout(() => Snd.play('tambor'), dd);
   }
 
   // ===================================================================
@@ -405,26 +406,19 @@
   // ---------- ecrã informativo: o que é o jogo e como se joga
   function screenInfo() {
     return `<div class="stack fade-in">
-      <div class="h2 center">🎄 O que é o «Diz lá a verdade!»?</div>
-      <p class="center" style="margin:0">Um jogo para jogar <b>em grupo</b>, cada um no seu telemóvel: descobre <b>se conheces mesmo quem está ao teu lado</b> — e ri muito pelo caminho. 😏</p>
-      <div class="facts">
-        <div><b>2 a 30</b>jogadores</div>
-        <div><b>20–45 min</b>de gargalhadas</div>
-        <div><b>📱</b>só o telemóvel</div>
-        <div><b>🔊</b>som ligado!</div>
-      </div>
+      <div class="h2 center">🎄 Como se joga</div>
       <div class="card">
-        <h3>🎲 Em resumo</h3>
         <ul class="steps">
-          <li><span class="ic">🟢</span><div><b>Na tua vez</b>, respondes com sinceridade a uma pergunta divertida.</div></li>
-          <li><span class="ic">🔴</span><div><b>Os outros adivinham</b> o que respondeste. Quem acerta mais depressa ganha mais pontos.</div></li>
-          <li><span class="ic">🤫</span><div><b>Tudo anónimo:</b> só se revela a resposta de quem tem a vez.</div></li>
-          <li><span class="ic">👏</span><div>Há <b>votações</b> e <b>desafios</b>: cada um tem <b>20 palmas</b> para o jogo todo.</div></li>
-          <li><span class="ic">🏆</span><div>No fim: <b>pódio</b>, títulos da noite e imagem para partilhar.</div></li>
+          <li><span class="ic">🟢</span><div><b>Na tua vez</b>, responde com sinceridade.</div></li>
+          <li><span class="ic">🔴</span><div><b>Os outros adivinham</b> — quem acerta mais depressa ganha mais pontos.</div></li>
+          <li><span class="ic">👏</span><div>Há <b>votações</b> e <b>desafios</b>: tens 20 palmas para o jogo todo.</div></li>
+          <li><span class="ic">⏱️</span><div><b>45 segundos</b> por pergunta. A 1.ª é de treino.</div></li>
+          <li><span class="ic">🏆</span><div>No fim: <b>pódio</b> e títulos da noite.</div></li>
         </ul>
       </div>
-      <p class="center small" style="margin:0;color:var(--muted)">🔊 Sobe o volume e desliga o modo silencioso — sem som perde metade da graça!</p>
-      <button class="btn" data-act="info-go">Percebido, vamos jogar! 🎉</button>
+      <p class="center" style="margin:0;font-weight:900;font-size:18px">O objetivo não é ganhar: é rir até doer a barriga! 😂</p>
+      <p class="center small" style="margin:0;color:var(--muted)">🔊 Liga o som!</p>
+      <button class="btn" data-act="info-go">Vamos jogar! 🎉</button>
     </div>`;
   }
   function screenHome() {
@@ -514,9 +508,8 @@
   function metaHtml(st) {
     const m = st.metas || {}, d = st.duracao || 'medio', nome = (DUR.find((x) => x[0] === d) || DUR[1])[1];
     const R = st.rondasPlano || {};
-    return `<div class="card glass center small">🏁 <b>${st.metaEquipa ? 'Meta da equipa' : 'Meta'}: ${m[d] || st.target} pontos ou ${R[d] || '?'} rondas</b> (${nome}, cerca de ${R[d] || '?'} min, com ${st.players.length} ${st.players.length === 1 ? 'jogador' : 'jogadores'})
-      ${st.me && st.me.host ? `<div class="seg" style="margin-top:8px">${DUR.map(([v, n]) => `<button data-act="duracao" data-v="${v}" class="${d === v ? 'on' : ''}">${n}<br><small>${R[v] || ''} rondas · ${m[v] || ''} pts</small></button>`).join('')}</div>` : ''}
-      <div style="opacity:.8;margin-top:4px">${st.metaEquipa ? 'Ganha a primeira equipa a chegar aos pontos (somando os de todos); ' : 'Ganha quem chegar primeiro aos pontos; '}se ninguém lá chegar, ganha quem tiver mais pontos no fim das rondas. Tudo se ajusta ao número de jogadores e fica fixo quando o jogo começar.</div></div>`;
+    return `<div class="card glass center small">🏁 <b>${st.metaEquipa ? 'Meta da equipa' : 'Meta'}: ${m[d] || st.target} pontos ou ${R[d] || '?'} rondas</b> (~${R[d] || '?'} min)
+      ${st.me && st.me.host ? `<div class="seg" style="margin-top:8px">${DUR.map(([v, n]) => `<button data-act="duracao" data-v="${v}" class="${d === v ? 'on' : ''}">${n}<br><small>${R[v] || ''} rondas · ${m[v] || ''} pts</small></button>`).join('')}</div>` : ''}</div>`;
   }
   function screenWelcome() {
     return `<div class="stack fade-in">
@@ -538,28 +531,19 @@
   }
 
   function rulesCard(st) {
-    const N = st ? Math.max(st.players.length, 2) : 8;
-    return `<div class="card stack small" style="font-size:15px">
-      <h3>📜 Regras em resumo</h3>
-      <ul>
-        <li>🟢 <b>Na tua vez</b>, responde com sinceridade. 🔴 Os outros tentam adivinhar — e podem responder antes de ti.</li>
-        <li>⏱️ <b>1 minuto e meio</b> por pergunta. Respostas A, B, C ou D, sem volta atrás.</li>
-        <li>🤫 <b>Anónimo:</b> cada um só vê se acertou; nas votações ninguém sabe quem votou em quem.</li>
-        <li>👉 <b>Votações:</b> toda a gente vota — até em si própria.</li>
-        <li>👏 <b>Desafios:</b> tens <b>${st ? st.cfg.palmasPorJogador || 20 : 20} palmas</b> para o jogo todo. Gasta-as bem!</li>
-        <li>🎓 A <b>1.ª pergunta é de treino</b>: não conta pontos, é só para aprender.</li>
-        <li>🙈 <b>Passar</b> a pergunta? Pode ser, mas na ronda seguinte não ganhas pontos.</li>
-        ${st && st.distancia ? '<li>🌍 <b>Jogo à distância:</b> sem desafios de representar. Usem as reações 😂 😮 👏 ❤️ para se rirem juntos!</li>' : '<li>😂 Na revelação e no pódio, toca nos emojis para reagir — aparecem no ecrã de todos!</li>'}
-        ${st && st.pessoais ? '<li>🙋 <b>Perguntas personalizadas:</b> as vossas respostas aparecem no jogo — «Quem disse isto?» (quem escreveu ganha pontos se ninguém o descobrir) e «Qual é a resposta de…?».</li>' : ''}
+    return `<details class="card small regras" style="font-size:15px">
+      <summary><b>📜 Ver regras e pontos</b></summary>
+      <ul style="margin:8px 0 0">
+        <li>Respostas A, B, C ou D, sem volta atrás.</li>
+        <li>Tudo anónimo: ninguém sabe quem votou em quem.</li>
+        <li>Passar a pergunta? Na ronda seguinte não ganhas pontos.</li>
+        <li>Acertar: quanto mais rápido, mais pontos. Votos e palmas também dão pontos.</li>
+        <li>Fim: na meta de pontos, na última ronda ou quando o grupo decidir.</li>
+        ${st && st.distancia ? '<li>🌍 À distância não há desafios de representar: usem as reações 😂 😮 👏 ❤️.</li>' : ''}
       </ul>
-      <h3>🏆 Pontos (secretos até ao fim)</h3>
-      <ul>
-        <li>⚡ Acertar: o 1.º ganha ${N} pontos, o 2.º ${N - 1}, o 3.º ${Math.max(1, N - 2)}… Errar: 0.</li>
-        <li>👉 1 ponto por voto recebido · 👏 ${st ? st.cfg.pontosPalma : 2} pontos por cada pessoa que te aplaude · 🏅 Prémio: +${st ? st.cfg.bonusPremio : 5}.</li>
-        <li>🏁 Fim ${st && st.metaEquipa ? 'quando uma equipa chegar aos' : 'aos'} <b>${st ? st.target : 100} pontos</b>, no fim das <b>${st && (st.maxRondas || (st.rondasPlano || {})[st.duracao || 'medio']) || ''} rondas</b> ou quando 2/3 carregarem em «Terminar».</li>
-      </ul>
-    </div>`;
+    </details>`;
   }
+
 
 
   function screenName(st) {
@@ -572,7 +556,7 @@
       ${late ? '<div class="card glass center"><b>O jogo já começou!</b><br>Escreve o teu nome e entras no fim da fila. 🏃</div>'
         : '<div class="card glass center">⏳ Sem pressa! As inscrições ficam abertas até toda a gente entrar.</div>'}
       <div class="card stack">
-        <p style="margin:0">😏 Chegou a hora de dar a cara… ou pelo menos o nome! Aqui não há cunhas nem lugares reservados: <b>a ordem de inscrição é a ordem de jogo!</b> 🏁</p>
+        <p style="margin:0">🏁 <b>A ordem de inscrição é a ordem de jogo!</b></p>
         <label class="lbl" for="pname">✍️ O teu nome</label>
         <input id="pname" type="text" maxlength="20" autocomplete="given-name" placeholder="Escreve aqui o teu nome">
         <button class="btn red" data-act="join">🎮 Entrar no jogo!</button>
@@ -645,12 +629,13 @@
 
   function screenIntro(st) {
     const n = st.players.length, el = srvNow() - st.introStart;
-    const shown = Math.min(n, Math.floor(el / 1300) + 1);
+    const P = st.introPasso || 1300;
+    const shown = Math.min(n, Math.floor(el / P) + 1);
     const rev = st.players.slice().reverse();
     const emojis = ['🎯', '😜', '🤪', '😏', '🙈', '🤭', '😎', '🥸', '🤓', '😇'];
     let names = '';
     for (let i = 0; i < shown && i < n - 1; i++) names += `${i ? '<div class="arrow">⬇️</div>' : ''}<div class="introname ${i < shown - 1 ? 'old' : ''}">${esc(rev[i].name)} ${emojis[i % emojis.length]}</div>`;
-    const finale = el >= n * 1300, firstOut = el >= n * 1300 + 1900;
+    const finale = el >= n * P, firstOut = el >= n * P + 1900;
     const myTeam = st.teams && st.me.team != null ? st.teams[st.me.team] : null;
     return `<div class="stack center fade-in">
       <div class="h2">🎄 Preparados? Agora é que vai ser! 🚀</div>
@@ -698,7 +683,8 @@
       if (mine !== null && !r.souAutor) body += '<div class="lockmsg">🔒 Resposta registada!</div>';
     } else if (q.tipo === 'escolha' || q.tipo === 'simnao') {
       const mine = r.myChoice;
-      banner = r.isFocus ? '🟢 <b>É a tua vez!</b> Responde com sinceridade… os outros vão tentar adivinhar!'
+      banner = r.treino ? (r.isFocus ? '🎓 <b>Treino</b> — não conta pontos. É a tua vez: responde com sinceridade!' : '🎓 <b>Treino</b> — não conta pontos. Responde já: quanto mais rápido, mais pontos!')
+        : r.isFocus ? '🟢 <b>É a tua vez!</b> Responde com sinceridade… os outros vão tentar adivinhar!'
         : `🔴 <b>O que é que ${fn} vai responder?</b> Podes responder já, não precisas de esperar — quanto mais rápido, mais pontos!`;
       const cls = (i) => (mine === null ? '' : mine === i ? 'sel' : 'dim');
       body = q.tipo === 'simnao'
@@ -747,9 +733,9 @@
       <span class="catchip">${q.catEmoji} ${esc(q.catNome)}</span>
       <div class="qtext">${esc(q.texto)}</div>
       ${timerHtml(r.deadline, total)}
+      ${r.canNext && !st.pausa && !(r.bloqueioAte > srvNow()) ? '<div class="row" style="justify-content:flex-end;margin:-4px 0 6px"><button class="btn line small" data-act="next" style="width:auto;padding:6px 14px">Avançar ⏩</button></div>' : ''}
       ${pen}
       ${pausaHtml(st)}
-      ${r.treino ? '<div class="treino">🎓 <b>Ronda de treino</b> — esta não conta pontos. Experimenta à vontade!</div>' : ''}
       ${st.avisoSalto ? '<div class="mailnote" style="margin-bottom:10px">⏭ A pergunta anterior foi saltada por quem criou a sala.</div>' : ''}
       <div class="rolebanner">${banner}</div>
       ${body}
@@ -812,7 +798,9 @@
         ${isMe ? `<div class="status" style="color:var(--ink)">👏 ${r.repPalmas} palmas</div>` : `<div class="palmabolsa">👏 ${palmasTxt(me.palmas)}</div><button class="clap ${r.iRepClapped ? 'done' : ''} ${me.palmas > 0 ? '' : 'vazio'}" data-act="palmas" aria-label="Dar palmas" ${me.palmas > 0 ? '' : 'disabled'}>👏</button><div class="status" style="color:var(--ink)">${r.iRepClapped ? 'Palmas dadas!' : 'Palmas para a representação!'} · ${r.repPalmas}</div>`}
       </div>`;
     }
-    const nextBtn = r.canNext ? '<button class="btn" data-act="next">Próxima pergunta ➡️</button>' : `<p class="center muted">⏳ À espera que ${fn} avance…</p>`;
+    const falta = r.autoAt && !st.pausa ? Math.max(0, Math.ceil((r.autoAt - srvNow()) / 1000)) : null;
+    const auto = falta !== null ? `<p class="center small muted" style="margin:4px 0 0">⏱️ A próxima pergunta começa sozinha daqui a <b>${falta} s</b></p>` : '';
+    const nextBtn = (r.canNext ? '<button class="btn" data-act="next">Próxima pergunta ➡️</button>' : `<p class="center muted">⏳ À espera que ${fn} avance…</p>`) + auto;
     return `<div class="fade-in stack">
       ${topbar(st)}
       <div class="qtext" style="font-size:20px;opacity:.85;margin:0">${esc(q.texto)}</div>
@@ -1371,12 +1359,13 @@
         elfoRi();
         if (S.pid && code) return goGame();
         if (code) connect();
-        S.step = 'motiva'; return render();
+        S.step = 'info'; return render();
       case 'motiva-go':
         Snd.play('suaVez');
         S.step = 'info'; return render();
       case 'info-go':
-        S.step = code ? 'welcome' : 'home'; return render();
+        if (code) return goGame();
+        S.step = 'home'; return render();
       case 'casa-riso': Snd.play('riso'); elfoRi(); return;
       case 'go-setup': S.step = 'setup'; return render();
       case 'back-home': S.step = 'home'; return render();
@@ -1422,7 +1411,7 @@
           if (foto) enviarFoto(foto).catch(() => toast('Não foi possível enviar a foto 📷'));
           if (de) { S.novoDe = null; return mudarSala(j.code, de.nome, j.hostKey); }   // quem criou entra logo, com o mesmo nome
           history.replaceState(null, '', `${RAIZ}?sala=${code}`);
-          S.step = 'welcome'; connect(); render();
+          return goGame();
         } catch (err) { toast(err.message); }
         return;
       case 'join-code': {
@@ -1432,7 +1421,7 @@
         try { await api(`${v}/existe`, null, 'GET'); } catch (err) { return toast(err.message); }
         code = v; loadIds(); history.replaceState(null, '', `${RAIZ}?sala=${code}`);
         if (S.pid) return goGame();
-        S.step = 'welcome'; connect(); return render();
+        return goGame();
       }
       case 'welcome-go': return goGame();
       case 'join': return doJoin();

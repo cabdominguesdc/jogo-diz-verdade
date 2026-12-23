@@ -87,7 +87,7 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 5. Em cada ronda sai uma pergunta aleatória (nunca se repete no mesmo jogo, e as categorias vão sendo alternadas):
    - **Quem tem a vez** (ecrã **verde**) responde com sinceridade.
    - **Os outros** (ecrã **vermelho**, com o nome de quem tem a vez no canto superior direito) tentam adivinhar — **podem responder logo, mesmo antes de quem tem a vez**. As respostas não se podem alterar.
-   - Há **1 minuto e meio** para responder. A pergunta fecha quando todos responderem ou quando o tempo acabar. Quem perder a ligação por instantes (ecrã bloqueado, foi ao WhatsApp) continua a contar durante 45 segundos.
+   - Há **45 segundos** para responder. A pergunta fecha quando todos responderem ou quando o tempo acabar. Quem perder a ligação por instantes (ecrã bloqueado, foi ao WhatsApp) continua a contar durante 45 segundos.
    - Em «Quem é mais provável?» toda a gente vota num jogador — e pode votar em si própria.
    - Escolha múltipla: **4 respostas (A, B, C, D)**, sempre com títulos diferentes; a ordem muda a cada jogo.
    - **Cada jogador tem 20 palmas para o jogo todo** (desafios e representações) e vê quantas ainda tem.
@@ -113,7 +113,8 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 6. **Revelação**: mostra apenas a resposta de quem tem a vez. **As tentativas dos outros são anónimas**: cada jogador só vê no seu telemóvel se acertou (e em que lugar), e o servidor nunca envia as respostas dos outros. Se ninguém acertar aparece **«A resposta que ninguém esperava!»**.
 7. Nas perguntas com **versão com representação**, a app sorteia um jogador para representar a cena; os outros dão palmas.
 8. **Passar a pergunta**: quem tem a vez pode carregar em «🙈 Passar a pergunta» (exceto nas votações). Ninguém ganha pontos nessa pergunta e, **na ronda seguinte, quem passou não ganha pontos** — nem votos, nem palmas. Todos os jogadores veem o aviso.
-9. Só quem está a jogar (quem tem a vez, ou quem representa) avança para a próxima pergunta; ninguém o pode fazer por ele. Se essa pessoa ficar sem rede, quem criou a sala pode avançar. Quem espera vê «⏳ À espera que X avance…».
+9. Avança para a próxima pergunta quem está a jogar (quem tem a vez, ou quem representa) ou quem criou a sala. Depois de se ver a resposta, se ninguém avançar, a próxima pergunta começa sozinha ao fim de **12 segundos** (45 s quando há alguém a representar); todos veem a contagem.
+10. **Desafios de representação de 3 em 3 rondas** (3.ª, 6.ª, 9.ª…): cada desafio vai para um jogador que ainda não representou, até todos terem representado uma vez. As perguntas personalizadas ficam na 2.ª, 5.ª, 8.ª… À distância não há desafios.
 
 ### Pontuação (fica secreta até ao fim)
 - Adivinhar: o 1.º a acertar ganha tantos pontos quantos os jogadores; o 2.º menos 1, o 3.º menos 2… até 1 ponto. Quem erra ganha 0.
@@ -125,7 +126,7 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 ### Fim do jogo
 - O botão **«Terminar»** (canto superior esquerdo) é um voto: o jogo acaba quando **2/3 dos jogadores** votarem.
 - Senão, o jogo continua até alguém chegar aos pontos definidos (100 por omissão).
-- Aparece **«Temos um vencedor!»** durante 15 segundos e depois, em todos os ecrãs, o pódio com 1.º, 2.º e 3.º lugar, a classificação completa, as equipas e os **títulos da noite** (Detetive da Noite, Celebridade da Mesa, Estrela do Palco, Mistério Ambulante).
+- Aparece **«Temos um vencedor!»** durante 10 segundos (fanfarra e depois o rufar dos tambores, que acaba quando aparece o pódio) e depois, em todos os ecrãs, o pódio com 1.º, 2.º e 3.º lugar, a classificação completa, as equipas e os **títulos da noite** (Detetive da Noite, Celebridade da Mesa, Estrela do Palco, Mistério Ambulante).
 - **Jogar outra vez**: quem criou a sala volta ao ecrã «Novo jogo», com as escolhas do jogo anterior já marcadas, e pode mudar tudo (individual ou equipas, temas, cores, juntos ou à distância, duração, perguntas personalizadas). Ao criar, todos os telemóveis que estavam na sala entram sozinhos no novo jogo, com o mesmo nome; a foto mantém-se.
 - **Perguntas sem repetições**: num jogo nunca se repete uma pergunta, e no «Jogar outra vez» o novo jogo evita as perguntas (e as perguntas personalizadas) dos jogos anteriores. Só se se esgotarem as perguntas dos temas escolhidos é que a lista recomeça.
 - No ecrã «Temos um vencedor!», os tambores rufam com som e a batida final coincide com o aparecimento do pódio.
@@ -146,13 +147,9 @@ Para criar um tema novo, copia um dos blocos de `temas/*.js`, muda o `id`, o `no
 
 Uma casa de Natal coberta de neve (com o elfo sentado à frente) de onde saem gargalhadas animadas pelas janelas, pela porta e pela chaminé. Ao tocar em «Começar» — ou na casa — ouve-se a gravação da gargalhada. (Os telemóveis não deixam tocar som antes do primeiro toque no ecrã.)
 
-## Ecrã de entusiasmo
+## Instruções no início (curtas)
 
-Logo depois de carregarem em «Começar», todos os jogadores veem o ecrã «🎉 Atenção, atenção: aqui ninguém está a fazer um exame!». Explica que o objetivo é rir e conviver, com as regras de ouro (rir é obrigatório, figuras tristes recomendadas, os olhos ficam na mesa…). 
-
-## Ecrã informativo
-
-A seguir ao ecrã de entusiasmo, todos os jogadores veem um ecrã que explica o jogo: o que é, quantas pessoas podem jogar, quanto tempo demora, como se joga em 7 passos (incluindo a garantia de que as tentativas são anónimas) e quais são as 5 categorias.
+Depois da abertura (a casa com neve e o elfo), cada jogador vê **um só ecrã, «🎄 Como se joga»**, com 5 linhas (a vez, adivinhar, votações e desafios com 20 palmas, 45 segundos e treino, pódio), a frase «O objetivo não é ganhar: é rir até doer a barriga!» e «Liga o som!». Depois escreve o nome. As regras completas ficam escondidas no botão **«📜 Ver regras e pontos»** (no ecrã do nome e nas inscrições), para quem as quiser ler.
 
 ## Fora do pódio
 
@@ -201,7 +198,7 @@ Nas respostas, o texto antes de « — » aparece em destaque. Cada pergunta de 
 
 ## Ajustes rápidos (no início de `server.js`)
 
-`tempo` de resposta por tipo de pergunta (90 s), `toleranciaSeg` (45), `vencedorSeg` (15), `pontosPalma`, `bonusPremio`, `maxJogadores` (30).
+`tempo` de resposta por tipo de pergunta (45 s), `proximaAutoSeg` (12 s de revelação; 45 s com representação), `toleranciaSeg` (45), `vencedorSeg` (10), `pontosPalma`, `bonusPremio`, `maxJogadores` (30).
 
 ## 📊 Estatísticas com o Umami (opcional)
 
